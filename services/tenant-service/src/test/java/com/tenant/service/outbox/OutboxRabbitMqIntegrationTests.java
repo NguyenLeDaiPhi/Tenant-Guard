@@ -108,7 +108,8 @@ class OutboxRabbitMqIntegrationTests extends OutboxPostgresTestBase {
 
         Message delivered = rabbitTemplate.receive(rabbitProperties.queue(), 5000);
         assertThat(delivered).isNotNull();
-        assertThat(delivered.getMessageProperties().getDeliveryMode()).isEqualTo(MessageDeliveryMode.PERSISTENT);
+        assertThat(delivered.getMessageProperties().getReceivedDeliveryMode())
+                .isEqualTo(MessageDeliveryMode.PERSISTENT);
         assertThat(delivered.getMessageProperties().getHeaders().get("eventType"))
                 .isEqualTo("TenantProvisioningRequested");
         assertThat(delivered.getMessageProperties().getHeaders().get("eventVersion"))
