@@ -6,13 +6,20 @@ import com.tenant.service.membership.entity.MembershipRole;
 import com.tenant.service.membership.entity.MembershipStatus;
 import com.tenant.service.membership.entity.TenantMembership;
 import com.tenant.service.membership.repository.TenantMembershipRepository;
+import com.tenant.service.outbox.entity.OutboxEvent;
+import com.tenant.service.outbox.entity.OutboxStatus;
+import com.tenant.service.outbox.repository.OutboxEventRepository;
+import com.tenant.service.provisioning.entity.ProvisioningStatus;
+import com.tenant.service.provisioning.entity.TenantProvisioning;
+import com.tenant.service.provisioning.event.TenantProvisioningRequestedEvent;
+import com.tenant.service.provisioning.repository.TenantProvisioningRepository;
 import com.tenant.service.security.TenantAuthorizationService;
 import com.tenant.service.subscription.dto.EntitlementResponse;
 import com.tenant.service.subscription.entity.EntitlementType;
 import com.tenant.service.subscription.entity.PlanEntitlement;
+import com.tenant.service.subscription.entity.SubscriptionEntitlement;
 import com.tenant.service.subscription.entity.TenantSubscription;
 import com.tenant.service.subscription.entity.TenantSubscriptionStatus;
-import com.tenant.service.subscription.entity.SubscriptionEntitlement;
 import com.tenant.service.subscription.repository.SubscriptionEntitlementRepository;
 import com.tenant.service.subscription.repository.TenantSubscriptionRepository;
 import com.tenant.service.subscription.service.SubscriptionPlanService;
@@ -24,6 +31,7 @@ import com.tenant.service.tenant.repository.TenantRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.util.List;
@@ -32,12 +40,17 @@ import java.util.UUID;
 @Service
 public class TenantApplicationService {
 
+    private static final String AGGREGATE_TYPE_TENANT = "TENANT";
+
     private final TenantRepository tenantRepository;
     private final TenantMembershipRepository membershipRepository;
     private final TenantSubscriptionRepository subscriptionRepository;
     private final SubscriptionEntitlementRepository subscriptionEntitlementRepository;
     private final SubscriptionPlanService planService;
     private final TenantAuthorizationService authorizationService;
+    private final TenantProvisioningRepository tenantProvisioningRepository;
+    private final OutboxEventRepository outboxEventRepository;
+    private final ObjectMapper objectMapper;
 
     public TenantApplicationService(
             TenantRepository tenantRepository,
@@ -45,13 +58,19 @@ public class TenantApplicationService {
             TenantSubscriptionRepository subscriptionRepository,
             SubscriptionEntitlementRepository subscriptionEntitlementRepository,
             SubscriptionPlanService planService,
-            TenantAuthorizationService authorizationService) {
+            TenantAuthorizationService authorizationService,
+            TenantProvisioningRepository tenantProvisioningRepository,
+            OutboxEventRepository outboxEventRepository,
+            ObjectMapper objectMapper) {
         this.tenantRepository = tenantRepository;
         this.membershipRepository = membershipRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.subscriptionEntitlementRepository = subscriptionEntitlementRepository;
         this.planService = planService;
         this.authorizationService = authorizationService;
+        this.tenantProvisioningRepository = tenantProvisioningRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -65,7 +84,7 @@ public class TenantApplicationService {
                 .name(request.name().trim())
                 .slug(request.slug().trim())
                 .ownerUserId(ownerUserId)
-                .status(TenantStatus.ACTIVE)
+                .status(TenantStatus.ACTIVE)  
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
@@ -106,6 +125,38 @@ public class TenantApplicationService {
         List<SubscriptionEntitlement> snapshots = selectedPlan.entitlements().stream()
                 .map(entitlement -> snapshot(subscription.getId(), entitlement)).toList();
         subscriptionEntitlementRepository.saveAll(snapshots);
+
+        // Business rule: only tenants with an ACTIVE subscription (e.g., zero-price FREE plans)
+        // are immediately eligible for Order Service schema provisioning. Paid plans in PENDING_PAYMENT
+        // await payment confirmation before provisioning is requested.
+        if (subscription.getStatus() == TenantSubscriptionStatus.ACTIVE) {
+            UUID provisioningRequestId = UUID.randomUUID();
+            tenantProvisioningRepository.save(TenantProvisioning.builder()
+                    .id(provisioningRequestId)
+                    .tenantId(tenantId)
+                    .status(ProvisioningStatus.PENDING)
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build());
+
+            UUID eventId = UUID.randomUUID();
+            TenantProvisioningRequestedEvent event = TenantProvisioningRequestedEvent.of(
+                    eventId, tenantId, provisioningRequestId, now);
+            String payload = objectMapper.writeValueAsString(event);
+                
+            outboxEventRepository.save(OutboxEvent.builder()
+                    .id(eventId)
+                    .aggregateType(AGGREGATE_TYPE_TENANT)
+                    .aggregateId(tenantId)
+                    .eventType(TenantProvisioningRequestedEvent.EVENT_TYPE)
+                    .eventVersion(TenantProvisioningRequestedEvent.CURRENT_VERSION)
+                    .payload(payload)
+                    .status(OutboxStatus.PENDING)
+                    .attemptCount(0)
+                    .createdAt(now)
+                    .nextRetryAt(now)
+                    .build());
+        }
 
         return response(tenant, ownerMembership, subscription, selectedPlan.plan().getCode(),
                 selectedPlan.version().getVersion(), snapshots);

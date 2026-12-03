@@ -114,6 +114,8 @@ class TenantServiceApplicationTests {
     void cleanTenantData() {
         jdbcTemplate.execute("DROP TRIGGER IF EXISTS test_subscription_failure ON tenant_service.tenant_subscriptions");
         jdbcTemplate.execute("DROP FUNCTION IF EXISTS tenant_service.test_subscription_failure()");
+        jdbcTemplate.update("DELETE FROM tenant_service.outbox_events");
+        jdbcTemplate.update("DELETE FROM tenant_service.tenant_provisioning");
         jdbcTemplate.update("DELETE FROM tenant_service.subscription_entitlements");
         jdbcTemplate.update("DELETE FROM tenant_service.tenant_subscriptions");
         jdbcTemplate.update("DELETE FROM tenant_service.tenants");
@@ -131,6 +133,8 @@ class TenantServiceApplicationTests {
         registry.add("auth.jwt.audience", () -> AUDIENCE);
         registry.add("auth.jwt.jwk-set-uri",
                 () -> "http://127.0.0.1:" + JWKS_SERVER.getAddress().getPort() + "/.well-known/jwks.json");
+        registry.add("tenant.outbox.relay.enabled", () -> "false");
+        registry.add("spring.rabbitmq.dynamic", () -> "false");
     }
 
     @Test

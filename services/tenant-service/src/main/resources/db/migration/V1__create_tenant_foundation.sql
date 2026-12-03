@@ -186,7 +186,7 @@ CREATE CONSTRAINT TRIGGER tenant_owner_consistency_from_tenant
     FOR EACH ROW EXECUTE FUNCTION tenant_service.check_owner_membership_consistency();
 
 CREATE CONSTRAINT TRIGGER tenant_owner_consistency_from_membership
-    AFTER INSERT OR UPDATE OR DELETE ON tenant_service.tenant_memberships
+    AFTER INSERT OR UPDATE OR DELETE ON tenant_service.tenant_memberships       
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION tenant_service.check_owner_membership_consistency();
 

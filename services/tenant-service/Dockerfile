@@ -18,7 +18,7 @@ COPY --from=builder --chown=10001:10001 /workspace/target/*.jar /app/app.jar
 
 USER 10001:10001
 EXPOSE 8082
-HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=5 \
+HEALTHCHECK --interval=10s --timeout=10s --start-period=30s --retries=5 \
     CMD wget -q -O /dev/null http://127.0.0.1:8082/actuator/health || exit 1
 
 ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]

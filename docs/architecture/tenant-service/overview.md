@@ -163,3 +163,8 @@ sequenceDiagram
     Tenant->>Tenant: Authorize using tenant_service membership rows
     Tenant-->>User: Response
 ```
+
+
+## Asynchronous Provisioning Outbox
+
+See [provisioning-outbox.md](./provisioning-outbox.md) for the Transactional Outbox (`tenant_service.outbox_events`), `tenant_service.tenant_provisioning` tracking, Relay Worker concurrency/lease recovery, and RabbitMQ event contract.
