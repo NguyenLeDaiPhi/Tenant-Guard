@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: order-service
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5433/tenantguard}
+    username: ${ORDER_DB_USERNAME:order_service}
+    password: ${ORDER_DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: order_service
+  flyway:
+    enabled: false  # We manage Flyway programmatically for multi-schema support
+
+server:
+  port: ${SERVER_PORT:8083}
+
+auth:
+  jwt:
+    issuer: ${AUTH_JWT_ISSUER:http://localhost:8081}
+    audience: ${AUTH_JWT_AUDIENCE:tenantguard-api}
+    jwk-set-uri: ${AUTH_JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+
+order:
+  service:
+    internal-secret: ${ORDER_INTERNAL_SECRET:}
+    migration:
+      username: ${ORDER_MIGRATION_USERNAME:order_service_migrator}
+      password: ${ORDER_MIGRATION_PASSWORD:}
+      url: ${DATABASE_URL:jdbc:postgresql://localhost:5433/tenantguard}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true

@@ -32,15 +32,17 @@ services:
       AUTH_DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the environment}
       TENANT_DB_PASSWORD: ${TENANT_DB_PASSWORD:-${DB_PASSWORD:?Set DB_PASSWORD in the environment}}
       TENANT_MIGRATION_PASSWORD: ${TENANT_MIGRATION_PASSWORD:?Set TENANT_MIGRATION_PASSWORD in the environment}
+      ORDER_SERVICE_PASSWORD: ${ORDER_SERVICE_PASSWORD:-${DB_PASSWORD:?Set DB_PASSWORD in the environment}}
+      ORDER_SERVICE_MIGRATION_PASSWORD: ${ORDER_SERVICE_MIGRATION_PASSWORD:?Set ORDER_SERVICE_MIGRATION_PASSWORD in the environment}
       # Bump when the mounted bootstrap changes so Compose recreates the one-shot container.
-      TENANT_SCHEMA_BOOTSTRAP_VERSION: "4"
+      TENANT_SCHEMA_BOOTSTRAP_VERSION: "5"
     volumes:
       - ./infrastructure/docker/postgres/tenant-registry-bootstrap.sql:/tenant-registry-bootstrap.sql:ro
     command:
       - sh
       - -c
       - >-
-        psql --set=ON_ERROR_STOP=1 --set=auth_user="$$AUTH_DB_USER" --set=auth_password="$$AUTH_DB_PASSWORD" --set=tenant_password="$$TENANT_DB_PASSWORD" --set=tenant_migration_password="$$TENANT_MIGRATION_PASSWORD" --file=/tenant-registry-bootstrap.sql
+        psql --set=ON_ERROR_STOP=1 --set=auth_user="$$AUTH_DB_USER" --set=auth_password="$$AUTH_DB_PASSWORD" --set=tenant_password="$$TENANT_DB_PASSWORD" --set=tenant_migration_password="$$TENANT_MIGRATION_PASSWORD" --set=order_service_password="$$ORDER_SERVICE_PASSWORD" --set=order_service_migration_password="$$ORDER_SERVICE_MIGRATION_PASSWORD" --file=/tenant-registry-bootstrap.sql
     restart: "no"
 
   # Local email testing. Not used by default.
@@ -52,6 +54,21 @@ services:
       - "1025:1025"
     profiles:
       - local-mail
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: tenantguard-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-tenantguard}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in the environment}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   auth-service:
     build:
@@ -115,6 +132,10 @@ services:
       MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
       MAIL_FROM: ${MAIL_FROM:-no-reply@tenantguard.local}
       TENANT_INVITATION_ACCEPT_URL: ${TENANT_INVITATION_ACCEPT_URL:-http://localhost:3000/invitations/accept}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-tenantguard}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in the environment}
     depends_on:
       postgres:
         condition: service_healthy
@@ -122,6 +143,40 @@ services:
         condition: service_completed_successfully
       auth-service:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  order-service:
+    build:
+      context: ./services/order-service
+      dockerfile: Dockerfile
+    container_name: tenantguard-order-service
+    ports:
+      - "8083:8083"
+    environment:
+      SERVER_PORT: 8083
+      DATABASE_URL: jdbc:postgresql://postgres:5432/tenantguard
+      ORDER_DB_USERNAME: order_service
+      ORDER_DB_PASSWORD: ${ORDER_SERVICE_PASSWORD:-${DB_PASSWORD:?Set DB_PASSWORD in the environment}}
+      ORDER_MIGRATION_USERNAME: order_service_migrator
+      ORDER_MIGRATION_PASSWORD: ${ORDER_SERVICE_MIGRATION_PASSWORD:?Set ORDER_SERVICE_MIGRATION_PASSWORD in the environment}
+      ORDER_INTERNAL_SECRET: ${ORDER_INTERNAL_SECRET:?Set ORDER_INTERNAL_SECRET in the environment}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-http://localhost:8081}
+      AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-tenantguard-api}
+      AUTH_JWT_JWK_SET_URI: http://auth-service:8081/.well-known/jwks.json
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tenant-schema-bootstrap:
+        condition: service_completed_successfully
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8083/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
 
 volumes:
   pgdata:

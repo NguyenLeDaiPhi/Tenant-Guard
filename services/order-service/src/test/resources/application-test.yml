@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: order-service-test
+  datasource:
+    url: jdbc:postgresql://localhost:5432/tenantguard_test
+    username: postgres
+    password: postgres
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: order_service
+  flyway:
+    enabled: false
+
+server:
+  port: 0
+
+auth:
+  jwt:
+    issuer: http://localhost:8081
+    audience: tenantguard-api
+    jwk-set-uri: http://localhost:8081/.well-known/jwks.json
+
+order:
+  service:
+    internal-secret: test-internal-secret-min-32-chars-long
+    migration:
+      url: jdbc:postgresql://localhost:5432/tenantguard_test
+      username: postgres
+      password: postgres

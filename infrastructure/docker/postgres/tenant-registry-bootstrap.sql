@@ -118,22 +118,46 @@ WHERE to_regclass('public.auth_service_flyway_schema_history') IS NOT NULL
 
 SET ROLE tenant_service_migrator;
 
-CREATE TABLE IF NOT EXISTS public.tenants (
-    id UUID PRIMARY KEY,
-    slug VARCHAR(128) NOT NULL UNIQUE,
-    schema_name VARCHAR(63) NOT NULL UNIQUE,
-    status VARCHAR(32) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT tenants_status_check
-        CHECK (status IN ('ACTIVE', 'SUSPENDED', 'DEACTIVATED')),
-    CONSTRAINT tenants_schema_name_check
-        CHECK (schema_name ~ '^tenant_[a-fA-F0-9-]+$')
-);
+DO $bootstrap$
+DECLARE
+    tenant_transfer_complete BOOLEAN := FALSE;
+BEGIN
+    IF to_regclass('tenant_service.tenant_service_flyway_schema_history') IS NOT NULL THEN
+        EXECUTE $query$
+            SELECT EXISTS (
+                SELECT 1
+                FROM tenant_service.tenant_service_flyway_schema_history
+                WHERE version = '3'
+                  AND success
+            )
+        $query$ INTO tenant_transfer_complete;
+    END IF;
+
+    IF NOT tenant_transfer_complete AND to_regclass('public.tenants') IS NULL THEN
+        CREATE TABLE public.tenants (
+            id UUID PRIMARY KEY,
+            slug VARCHAR(128) NOT NULL UNIQUE,
+            schema_name VARCHAR(63) NOT NULL UNIQUE,
+            status VARCHAR(32) NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT tenants_status_check
+                CHECK (status IN ('ACTIVE', 'SUSPENDED', 'DEACTIVATED')),
+            CONSTRAINT tenants_schema_name_check
+                CHECK (schema_name ~ '^tenant_[a-fA-F0-9-]+$')
+        );
+    END IF;
+END
+$bootstrap$;
 
 RESET ROLE;
 
-ALTER TABLE public.tenants OWNER TO tenant_service_migrator;
-REVOKE ALL ON public.tenants FROM :"auth_user";
+SELECT 'ALTER TABLE public.tenants OWNER TO tenant_service_migrator'
+WHERE to_regclass('public.tenants') IS NOT NULL
+\gexec
+
+SELECT format('REVOKE ALL ON public.tenants FROM %I', :'auth_user')
+WHERE to_regclass('public.tenants') IS NOT NULL
+\gexec
 
 SELECT format(
     'ALTER TABLE public.%I OWNER TO %I',
@@ -158,3 +182,26 @@ SELECT format(
 )
 WHERE to_regclass('auth_service.auth_service_flyway_schema_history') IS NOT NULL
 \gexec
+
+
+-- Order Service roles and schema setup
+SELECT format('CREATE ROLE %I', 'order_service')
+WHERE NOT EXISTS (
+    SELECT 1 FROM pg_roles WHERE rolname = 'order_service'
+)
+\gexec
+
+SELECT format('CREATE ROLE %I', 'order_service_migrator')
+WHERE NOT EXISTS (
+    SELECT 1 FROM pg_roles WHERE rolname = 'order_service_migrator'
+)
+\gexec
+
+ALTER ROLE order_service WITH LOGIN PASSWORD :'order_service_password'
+    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+ALTER ROLE order_service_migrator WITH LOGIN PASSWORD :'order_service_migration_password'
+    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+
+GRANT CONNECT ON DATABASE tenantguard TO order_service;
+GRANT CONNECT ON DATABASE tenantguard TO order_service_migrator;
+GRANT CREATE ON DATABASE tenantguard TO order_service_migrator;
