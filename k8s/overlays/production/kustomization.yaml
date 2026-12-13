@@ -6,4 +6,8 @@ resources:
 
 images:
   - name: ghcr.io/nguyenledaiphi/tenant-guard/auth-service
-    newTag: sha-RELEASE_REQUIRED
+    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+  - name: ghcr.io/nguyenledaiphi/tenant-guard/tenant-service
+    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+  - name: ghcr.io/nguyenledaiphi/tenant-guard/order-service
+    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf

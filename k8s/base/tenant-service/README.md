@@ -1,21 +1,32 @@
 # Tenant Service Kubernetes Base
 
-Apply the base with:
+The production image is selected by
+[`k8s/overlays/production/kustomization.yaml`](../../overlays/production/kustomization.yaml).
+Deploy the complete stack with `kubectl apply -k k8s/overlays/production`; do
+not apply this service base by itself unless its dependencies and namespace
+Secrets are already provisioned.
 
-```sh
-kubectl apply -k k8s/base/tenant-service
-```
+The Deployment references these Secrets in `tenantguard-app`:
 
-Before applying, make sure the cluster has:
+- `tenant-service-db-credentials`: `TENANT_DB_USERNAME`, `TENANT_DB_PASSWORD`,
+  `TENANT_MIGRATION_USERNAME`, `TENANT_MIGRATION_PASSWORD`.
+- `tenant-internal-service-credentials`: `TENANT_INTERNAL_SERVICE_TOKEN`.
+  This value must match the value configured for Order Service.
+- `tenant-service-rabbitmq-credentials`: `RABBITMQ_USERNAME`,
+  `RABBITMQ_PASSWORD`.
+- `tenant-service-mail-credentials`: `MAIL_USERNAME` and `MAIL_PASSWORD` for
+  the current authenticated SMTP ConfigMap settings.
+- `ghcr-auth-service-pull`: GHCR pull credentials if the Tenant package is
+  private.
 
-- A PostgreSQL Service reachable at the `DATABASE_URL` in `configmap.yaml`. No PostgreSQL StatefulSet is included in this base.
-- The Tenant Service runtime and migration database roles and bootstrap permissions. Use separate least-privilege credentials.
-- Auth Service reachable as `auth-service:8081`; `AUTH_JWT_ISSUER` and `AUTH_JWT_AUDIENCE` must exactly match Auth's signing configuration.
-- An NGINX Ingress controller and a TLS Secret named `tenantguard-tls` for `tenantguard.local`.
-- The image `ghcr.io/nguyenledaiphi/tenant-service`. Make the GHCR package public or configure an image-pull Secret for private package access.
-- Secret `tenant-service-db-credentials` with keys `TENANT_DB_USERNAME`, `TENANT_DB_PASSWORD`, `TENANT_MIGRATION_USERNAME`, and `TENANT_MIGRATION_PASSWORD`.
-- Optional secret `tenant-service-mail-credentials` with keys `MAIL_USERNAME` and `MAIL_PASSWORD`. Configure the SMTP settings in the ConfigMap for the chosen mail provider.
+The service needs PostgreSQL at the configured `DATABASE_URL`, RabbitMQ at
+`RABBITMQ_HOST:5672`, and Auth Service at `auth-service:8081`. The current
+RabbitMQ ConfigMap value `rabbitmq` requires a Service resolvable by that name
+from `tenantguard-app`; use the actual fully qualified service DNS if the
+broker is in another namespace. This Kubernetes directory does not deploy
+PostgreSQL or RabbitMQ.
 
-Create Secrets through the cluster's approved secret-management process; do not commit credential values. The workload runs as non-root with a read-only root filesystem. Kubernetes health probes and service traffic use port 8082; actuator endpoints are not exposed through the Ingress.
-
-The GitHub workflow verifies the service and publishes `latest` plus an immutable `sha-<commit>` image to GHCR after a successful push to `main`. For repeatable deployments, replace `latest` with the desired SHA tag in a Kustomize overlay. The workflow does not deploy to a cluster; deployment credentials and an environment-specific release process are not configured in this repository.
+An NGINX Ingress controller and the `tenantguard-tls` TLS Secret are required
+for the Tenant Ingress. The application uses HTTP port 8082 and the internal
+management/metrics port 9090. Actuator endpoints are not exposed through the
+Ingress. Secrets and external dependencies must be verified before rollout.

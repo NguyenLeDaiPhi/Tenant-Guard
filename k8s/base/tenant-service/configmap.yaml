@@ -18,3 +18,5 @@ data:
   MAIL_SMTP_STARTTLS: "true"
   MAIL_FROM: "no-reply@tenantguard.local"
   TENANT_INVITATION_ACCEPT_URL: "https://tenantguard.local/invitations/accept"
+  RABBITMQ_HOST: "rabbitmq"
+  RABBITMQ_PORT: "5672"

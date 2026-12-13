@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - ../../base/postgres
+  - ../../base/rabbitmq
+
+images:
+  - name: ghcr.io/nguyenledaiphi/tenant-guard/auth-service
+    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+  - name: ghcr.io/nguyenledaiphi/tenant-guard/tenant-service
+    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+  - name: ghcr.io/nguyenledaiphi/tenant-guard/order-service
+    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+
+patches:
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: ^(auth-service-config|tenant-service-config|order-service-config)$
+    patch: |-
+      - op: replace
+        path: /data/DATABASE_URL
+        value: jdbc:postgresql://postgres.tenantguard-app.svc.cluster.local:5432/tenantguard

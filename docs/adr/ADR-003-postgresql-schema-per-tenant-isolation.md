@@ -131,7 +131,7 @@ There are no cross-service foreign keys. UUIDs in Tenant and Order data are logi
 
 - [Tenant Service migration V1](../../services/tenant-service/src/main/resources/db/migration/V1__create_tenant_foundation.sql)
 - [Tenant Service database configuration](../../services/tenant-service/src/main/resources/application.properties)
-- [Tenant Service PostgreSQL bootstrap](../../infrastructure/docker/postgres/tenant-registry-bootstrap.sql)
+- [Tenant Service PostgreSQL bootstrap](../../k8s/base/postgres/init/tenant-registry-bootstrap.sql)
 - [Docker Compose database URLs](../../docker-compose.yml)
 - [Tenant application service](../../services/tenant-service/src/main/java/com/tenant/service/tenant/service/TenantApplicationService.java)
 - [Architecture consistency report](../architecture/ARCHITECTURE-CONSISTENCY-REPORT.md)
