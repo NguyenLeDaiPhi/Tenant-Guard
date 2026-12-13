@@ -16,6 +16,8 @@ spec:
       labels:
         app.kubernetes.io/name: tenant-service
     spec:
+      imagePullSecrets:
+        - name: ghcr-auth-service-pull
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       securityContext:
@@ -26,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: tenant-service
-          image: ghcr.io/nguyenledaiphi/tenant-service:latest
+          image: ghcr.io/nguyenledaiphi/tenant-guard/tenant-service:sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
@@ -159,6 +161,31 @@ spec:
                 configMapKeyRef:
                   name: tenant-service-config
                   key: TENANT_INVITATION_ACCEPT_URL
+            - name: TENANT_INTERNAL_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: tenant-internal-service-credentials
+                  key: TENANT_INTERNAL_SERVICE_TOKEN
+            - name: RABBITMQ_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: tenant-service-config
+                  key: RABBITMQ_HOST
+            - name: RABBITMQ_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: tenant-service-config
+                  key: RABBITMQ_PORT
+            - name: RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: tenant-service-rabbitmq-credentials
+                  key: RABBITMQ_USERNAME
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tenant-service-rabbitmq-credentials
+                  key: RABBITMQ_PASSWORD
           volumeMounts:
             - name: tmp
               mountPath: /tmp

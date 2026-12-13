@@ -11,3 +11,8 @@ data:
   AUTH_JWT_ISSUER: "http://auth-service:8081"
   AUTH_JWT_AUDIENCE: "tenantguard-api"
   AUTH_JWT_KEY_ID: "tenantguard-k8s"
+  MAIL_HOST: "smtp.gmail.com"
+  MAIL_PORT: "587"
+  MAIL_SMTP_AUTH: "true"
+  MAIL_SMTP_STARTTLS: "true"
+  MAIL_FROM: "no-reply@tenantguard.local"

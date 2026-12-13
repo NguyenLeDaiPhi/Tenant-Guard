@@ -48,6 +48,7 @@ jobs:
           ./services/auth-service/mvnw
           --batch-mode
           -f services/auth-service/pom.xml
+          clean
           verify
 
       - name: Set up Docker Buildx
@@ -60,16 +61,24 @@ jobs:
           file: ./services/auth-service/Dockerfile
           push: false
           tags: tenantguard/auth-service:ci
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
 
   publish-image:
     name: Publish Auth Service image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
+    outputs:
+      image_digest: ${{ steps.publish.outputs.digest }}
 
     steps:
       - name: Checkout source code
@@ -78,12 +87,6 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Normalize GHCR image name
-        id: image
-        run: |
-          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          echo "name=ghcr.io/${owner}/tenant-guard/auth-service" >> "$GITHUB_OUTPUT"
-
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -91,13 +94,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and publish immutable image
+      - name: Build and publish Auth Service image
+        id: publish
         uses: docker/build-push-action@v6
         with:
           context: ./services/auth-service
           file: ./services/auth-service/Dockerfile
           push: true
-          tags: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          tags: ghcr.io/nguyenledaiphi/tenant-guard/auth-service:sha-${{ github.sha }}
           labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Record published image digest
+        env:
+          IMAGE_REFERENCE: ghcr.io/nguyenledaiphi/tenant-guard/auth-service:sha-${{ github.sha }}
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          printf 'Image: %s\nDigest: %s\n' "$IMAGE_REFERENCE" "$IMAGE_DIGEST"
+          printf '%s\n' "- \`$IMAGE_REFERENCE@$IMAGE_DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

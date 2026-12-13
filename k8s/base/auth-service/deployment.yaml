@@ -25,7 +25,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: auth-service
-          image: ghcr.io/nguyenledaiphi/tenant-guard/auth-service:sha-RELEASE_REQUIRED
+          image: ghcr.io/nguyenledaiphi/tenant-guard/auth-service:sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -108,4 +108,41 @@ spec:
                 secretKeyRef:
                   name: auth-service-jwt-keys
                   key: AUTH_JWT_PUBLIC_KEY_BASE64
+            - name: MAIL_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: MAIL_HOST
+            - name: MAIL_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: MAIL_PORT
+            - name: MAIL_SMTP_AUTH
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: MAIL_SMTP_AUTH
+            - name: MAIL_SMTP_STARTTLS
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: MAIL_SMTP_STARTTLS
+            - name: MAIL_FROM
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: MAIL_FROM
+            - name: MAIL_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: auth-service-mail-credentials
+                  key: MAIL_USERNAME
+                  optional: true
+            - name: MAIL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-service-mail-credentials
+                  key: MAIL_PASSWORD
+                  optional: true
 

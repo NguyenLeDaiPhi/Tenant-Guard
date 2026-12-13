@@ -13,5 +13,6 @@ data:
   AUTH_JWT_ISSUER: "http://auth-service:8081"
   AUTH_JWT_AUDIENCE: "tenantguard-api"
   AUTH_JWT_JWK_SET_URI: "http://auth-service:8081/.well-known/jwks.json"
+  TENANT_SERVICE_BASE_URL: "http://tenant-service:8082"
   RABBITMQ_HOST: "rabbitmq"
   RABBITMQ_PORT: "5672"

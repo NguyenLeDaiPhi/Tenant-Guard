@@ -1,0 +1,729 @@
+{
+  "info": {
+    "_postman_id": "8b60703b-42da-4a5d-bd1f-6cafcb3c45f2",
+    "name": "TenantGuard Business API (implemented endpoints)",
+    "description": "Requests for the Auth, Tenant, and Order services as currently implemented. Order Service currently exposes tenant-schema provisioning only; it does not expose product or sales APIs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Auth Service",
+      "item": [
+        {
+          "name": "Get public signing keys",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{authBaseUrl}}/.well-known/jwks.json",
+            "description": "Public JWKS used by downstream services to validate Auth Service access tokens."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('JWKS endpoint returns 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('JWKS contains keys', function () { pm.expect(pm.response.json().keys).to.be.an('array').that.is.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register identity",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{authBaseUrl}}/api/auth/register",
+            "description": "Starts challenge-based registration. A generic 202 response is intentional; retrieve the verification code from the configured email inbox."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Registration is accepted', function () { pm.response.to.have.status(202); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"code\": \"{{verificationCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{authBaseUrl}}/api/auth/verify-email",
+            "description": "Paste the emailed 64-character hexadecimal code into verificationCode. A valid verification returns 204 with no body; invalid/expired codes return 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Email verification succeeds', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{authBaseUrl}}/api/auth/login",
+            "description": "After successful verification, returns a Bearer access token. The test stores accessToken in the selected Postman environment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Login succeeds', function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) {",
+                  "  var token = pm.response.json().accessToken;",
+                  "  if (pm.environment.get('loginAsInvitee') === 'true') { pm.environment.set('inviteeAccessToken', token); }",
+                  "  else { pm.environment.set('userAccessToken', token); }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Link Google external identity (authenticated)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"providerSubject\": \"{{googleProviderSubject}}\",\n  \"emailVerified\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{authBaseUrl}}/api/auth/external-identities/google",
+            "description": "Creates a Google external-identity link for the authenticated global user. Use only a provider subject and emailVerified value derived from validated Google OIDC claims; this request is not a substitute for Google authentication."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('External identity link is created', function () { pm.response.to.have.status(201); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tenant Service",
+      "item": [
+        {
+          "name": "List published subscription plans",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/subscription-plans/plans",
+            "description": "Returns active plans with currently published versions. Use a returned plan code when creating a tenant."
+          }
+        },
+        {
+          "name": "Create tenant",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('tenantSlug', 'tenant-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Tenant is created', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) { pm.environment.set('tenantId', pm.response.json().id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"TenantGuard demo {{tenantSlug}}\",\n  \"slug\": \"{{tenantSlug}}\",\n  \"subscriptionPlanCode\": \"{{subscriptionPlanCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{tenantBaseUrl}}/api/v1/tenants",
+            "description": "Creates a tenant and owner membership. Active free subscriptions enqueue asynchronous Order Service schema provisioning. Captures the returned tenant ID."
+          }
+        },
+        {
+          "name": "List my tenants",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants"
+          }
+        },
+        {
+          "name": "Get tenant",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}"
+          }
+        },
+        {
+          "name": "Update tenant name",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"TenantGuard demo updated\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}"
+          }
+        },
+        {
+          "name": "Get tenant provisioning state",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}/provisioning",
+            "description": "Provisioning is asynchronous; repeat this GET until state is READY or FAILED."
+          }
+        },
+        {
+          "name": "Get tenant subscription",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}/subscription"
+          }
+        },
+        {
+          "name": "List my memberships",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/memberships"
+          }
+        },
+        {
+          "name": "List tenant memberships",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}/memberships"
+          }
+        },
+        {
+          "name": "Get my membership for tenant",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}/memberships/me"
+          }
+        },
+        {
+          "name": "Create invitation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invitation is created', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) { pm.environment.set('invitationId', pm.response.json().id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{inviteeEmail}}\",\n  \"role\": \"MEMBER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}/invitations",
+            "description": "Sends an invitation email. The token is not returned in this API response; retrieve it from the invited user's inbox."
+          }
+        },
+        {
+          "name": "List tenant invitations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}/invitations"
+          }
+        },
+        {
+          "name": "Revoke invitation",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              }
+            ],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants/{{tenantId}}/invitations/{{invitationId}}",
+            "description": "Revokes a pending invitation. Successful response is 204 with no body."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invitation revoke returns 204', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Accept invitation (as invited user)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{inviteeAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{invitationToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{tenantBaseUrl}}/api/v1/invitations/accept",
+            "description": "Authenticate as an identity whose verified email matches inviteeEmail, and paste the token from that user's invitation email."
+          }
+        },
+        {
+          "name": "Evaluate tenant access (service-to-service)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "X-Service-Token",
+                "value": "{{tenantServiceToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permission\": \"PRODUCT_CREATE\",\n  \"requireReady\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{tenantBaseUrl}}/internal/v1/tenants/{{tenantId}}/access-decisions",
+            "description": "Internal API for downstream services, not a public application route. Requires both a valid user JWT and the configured X-Service-Token. PRODUCT_CREATE is a permission enum; it does not imply a product endpoint exists."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Order Service (internal provisioning only)",
+      "item": [
+        {
+          "name": "Provision tenant schema",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{orderInternalToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenantId\": \"{{tenantId}}\",\n  \"provisioningRequestId\": \"postman-{{tenantId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{orderBaseUrl}}/internal/provisioning/tenants",
+            "description": "Internal, state-changing provisioning operation. Normally tenant provisioning is initiated by Tenant Service via its outbox/RabbitMQ workflow. Use this only against an existing local tenant and never invent a tenant ID just to obtain a successful response."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Provisioning endpoint returned success', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get tenant schema provisioning status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{orderInternalToken}}"
+              }
+            ],
+            "url": "{{orderBaseUrl}}/internal/provisioning/tenants/{{tenantId}}",
+            "description": "Internal operational status endpoint. The tenant must already have a provisioning record."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Safe negative checks",
+      "item": [
+        {
+          "name": "Reject malformed verification code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"code\": \"123456\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{authBaseUrl}}/api/auth/verify-email",
+            "description": "Demonstrates request validation: verification codes must contain 64 hexadecimal characters. This request is expected to return 400 and does not verify the identity."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Malformed code is rejected', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject unauthenticated tenant request",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{tenantBaseUrl}}/api/v1/tenants",
+            "description": "Tenant business endpoints require an authenticated user Bearer JWT."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unauthenticated request is rejected', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject internal tenant request without service token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permission\": \"TENANT_READ\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{tenantBaseUrl}}/internal/v1/tenants/{{tenantId}}/access-decisions",
+            "description": "The internal service filter rejects requests without X-Service-Token, even when a user JWT is present."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing service token is rejected', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "authBaseUrl",
+      "value": "http://localhost:8081"
+    },
+    {
+      "key": "tenantBaseUrl",
+      "value": "http://localhost:8082"
+    },
+    {
+      "key": "orderBaseUrl",
+      "value": "http://localhost:8083"
+    },
+    {
+      "key": "userAccessToken",
+      "value": ""
+    },
+    {
+      "key": "inviteeAccessToken",
+      "value": ""
+    },
+    {
+      "key": "loginAsInvitee",
+      "value": "false"
+    },
+    {
+      "key": "tenantId",
+      "value": ""
+    },
+    {
+      "key": "tenantSlug",
+      "value": ""
+    },
+    {
+      "key": "subscriptionPlanCode",
+      "value": "FREE"
+    },
+    {
+      "key": "testEmail",
+      "value": "owner@example.test"
+    },
+    {
+      "key": "testPassword",
+      "value": "ReplaceWithLocalTestPassword123!"
+    },
+    {
+      "key": "verificationCode",
+      "value": ""
+    },
+    {
+      "key": "inviteeEmail",
+      "value": "invitee@example.test"
+    },
+    {
+      "key": "invitationId",
+      "value": ""
+    },
+    {
+      "key": "invitationToken",
+      "value": ""
+    },
+    {
+      "key": "tenantServiceToken",
+      "value": "REPLACE_WITH_LOCAL_TENANT_INTERNAL_SERVICE_TOKEN"
+    },
+    {
+      "key": "orderInternalToken",
+      "value": "REPLACE_WITH_LOCAL_ORDER_INTERNAL_SECRET"
+    },
+    {
+      "key": "googleProviderSubject",
+      "value": "REPLACE_WITH_REAL_GOOGLE_SUBJECT"
+    }
+  ]
+}
