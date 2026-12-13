@@ -49,16 +49,21 @@ public class OutboxRelayWorker {
             try {
                 eventPublisher.publish(event);
                 Instant finished = Instant.now();
-                claimService.markPublished(event.getId(), finished);
-                metrics.recordPublished(Duration.between(start, finished));
-                publishedCount++;
-                log.info("Published outbox event: eventId={}, aggregateId={}, eventType={}, version={}",
-                        event.getId(), event.getAggregateId(), event.getEventType(), event.getEventVersion());
+                if (claimService.markPublished(event.getId(), event.getLockOwner(), event.getLockVersion(), finished)) {
+                    metrics.recordPublished(Duration.between(start, finished));
+                    publishedCount++;
+                    log.info("Published outbox event: eventId={}, tenantId={}, eventType={}, eventVersion={}, attemptCount={}",
+                            event.getId(), event.getAggregateId(), event.getEventType(),
+                            event.getEventVersion(), event.getAttemptCount());
+                }
             } catch (Exception ex) {
-                log.warn("Error publishing outbox event: eventId={}, aggregateId={}, reason={}",
-                        event.getId(), event.getAggregateId(), ex.getMessage());
+                log.warn("Error publishing outbox event: eventId={}, tenantId={}, eventType={}, attemptCount={}, reason={}",
+                        event.getId(), event.getAggregateId(), event.getEventType(),
+                        event.getAttemptCount(), ex.getMessage());
                 claimService.recordFailure(
                         event.getId(),
+                        event.getLockOwner(),
+                        event.getLockVersion(),
                         properties.maxAttempts(),
                         properties.initialBackoff(),
                         properties.maxBackoff(),

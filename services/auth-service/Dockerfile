@@ -23,7 +23,7 @@ USER 10001:10001
 
 EXPOSE 8081 9090
 HEALTHCHECK --interval=10s --timeout=10s --start-period=30s --retries=5 \
-    CMD wget -q -O /dev/null http://127.0.0.1:8081/actuator/health || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:9090/actuator/health || exit 1
 
 # Tuning JVM flags for container environments
 ENTRYPOINT ["java", \

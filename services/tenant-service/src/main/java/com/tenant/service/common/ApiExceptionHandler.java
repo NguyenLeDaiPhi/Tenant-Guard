@@ -38,8 +38,11 @@ public class ApiExceptionHandler {
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    ResponseEntity<ApiError> forbidden() {
-        return response(HttpStatus.FORBIDDEN, "Tenant OWNER membership is required.");
+    ResponseEntity<ApiError> forbidden(AccessDeniedException exception) {
+        String message = (exception.getMessage() != null && !exception.getMessage().isBlank())
+                ? exception.getMessage()
+                : "Access denied.";
+        return response(HttpStatus.FORBIDDEN, message);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

@@ -39,18 +39,35 @@ public class OutboxClaimService {
         for (OutboxEvent event : eligible) {
             if (event.getStatus() == OutboxStatus.PROCESSING) {
                 expiredLeases++;
-                log.warn("Reclaiming expired outbox lease: eventId={}, aggregateId={}, previousOwner={}",
-                        event.getId(), event.getAggregateId(), event.getLockOwner());
+                log.warn("Reclaiming expired outbox lease: eventId={}, aggregateId={}, previousOwner={}, lockVersion={}",
+                        event.getId(), event.getAggregateId(), event.getLockOwner(), event.getLockVersion());
             }
             event.setStatus(OutboxStatus.PROCESSING);
             event.setLockOwner(workerId);
             event.setLockExpiresAt(leaseExpiresAt);
+            event.setLockVersion(event.getLockVersion() + 1);
         }
 
         List<OutboxEvent> claimed = outboxEventRepository.saveAllAndFlush(eligible);
         metrics.recordClaimed(claimed.size());
         metrics.recordExpiredLeasesRecovered(expiredLeases);
         return claimed;
+    }
+
+    @Transactional
+    public boolean markPublished(UUID eventId, String lockOwner, long lockVersion, Instant publishedAt) {
+        OutboxEvent event = outboxEventRepository.findById(eventId)
+                .orElseThrow(() -> new IllegalStateException("Outbox event not found: " + eventId));
+        if (event.getStatus() == OutboxStatus.PUBLISHED) {
+            return false;
+        }
+        int updated = outboxEventRepository.markPublishedIfOwned(eventId, lockOwner, lockVersion, publishedAt);
+        if (updated == 0) {
+            log.warn("Stale worker skipped markPublished after lease loss: eventId={}, lockOwner={}, lockVersion={}",
+                    eventId, lockOwner, lockVersion);
+            return false;
+        }
+        return true;
     }
 
     @Transactional
@@ -72,6 +89,64 @@ public class OutboxClaimService {
         event.setLockExpiresAt(null);
         event.setLastError(null);
         outboxEventRepository.save(event);
+    }
+
+    @Transactional
+    public boolean recordFailure(
+            UUID eventId,
+            String lockOwner,
+            long lockVersion,
+            int maxAttempts,
+            Duration initialBackoff,
+            Duration maxBackoff,
+            Instant now,
+            String errorMessage) {
+        OutboxEvent event = outboxEventRepository.findById(eventId)
+                .orElseThrow(() -> new IllegalStateException("Outbox event not found: " + eventId));
+
+        if (event.getStatus() == OutboxStatus.PUBLISHED || event.getStatus() == OutboxStatus.FAILED) {
+            return false;
+        }
+        if (event.getStatus() != OutboxStatus.PROCESSING
+                || !lockOwner.equals(event.getLockOwner())
+                || event.getLockVersion() != lockVersion) {
+            log.warn("Stale worker skipped recordFailure after lease loss: eventId={}, lockOwner={}, lockVersion={}",
+                    eventId, lockOwner, lockVersion);
+            return false;
+        }
+
+        int nextAttempt = event.getAttemptCount() + 1;
+        String safeError = truncate(errorMessage);
+        String nextStatus;
+        Instant nextRetryAt;
+
+        if (nextAttempt >= maxAttempts) {
+            nextStatus = OutboxStatus.FAILED.name();
+            nextRetryAt = event.getNextRetryAt();
+        } else {
+            nextStatus = OutboxStatus.PENDING.name();
+            nextRetryAt = now.plus(computeBackoff(nextAttempt, initialBackoff, maxBackoff));
+        }
+
+        int updated = outboxEventRepository.recordFailureIfOwned(
+                eventId, lockOwner, lockVersion, nextStatus, nextAttempt, nextRetryAt, safeError);
+        if (updated == 0) {
+            log.warn("Stale worker lost lease before recording failure: eventId={}, lockOwner={}, lockVersion={}",
+                    eventId, lockOwner, lockVersion);
+            return false;
+        }
+
+        metrics.recordFailure();
+        if (nextAttempt >= maxAttempts) {
+            metrics.recordPermanentlyFailed();
+            log.error("Outbox event permanently failed after {} attempts: eventId={}, aggregateId={}, eventType={}",
+                    nextAttempt, event.getId(), event.getAggregateId(), event.getEventType());
+        } else {
+            metrics.recordRetry();
+            log.warn("Outbox event publication failed (attempt {}/{}), scheduled retry at {}: eventId={}, aggregateId={}",
+                    nextAttempt, maxAttempts, nextRetryAt, event.getId(), event.getAggregateId());
+        }
+        return true;
     }
 
     @Transactional

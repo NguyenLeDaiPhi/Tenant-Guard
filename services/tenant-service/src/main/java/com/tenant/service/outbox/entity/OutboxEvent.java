@@ -66,6 +66,9 @@ public class OutboxEvent {
     @Column(name = "lock_expires_at")
     private Instant lockExpiresAt;
 
+    @Column(name = "lock_version", nullable = false)
+    private long lockVersion;
+
     @Column(name = "last_error", length = 1000)
     private String lastError;
 }

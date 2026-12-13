@@ -135,6 +135,7 @@ class TenantServiceApplicationTests {
                 () -> "http://127.0.0.1:" + JWKS_SERVER.getAddress().getPort() + "/.well-known/jwks.json");
         registry.add("tenant.outbox.relay.enabled", () -> "false");
         registry.add("spring.rabbitmq.dynamic", () -> "false");
+        registry.add("spring.rabbitmq.listener.simple.auto-startup", () -> "false");
     }
 
     @Test

@@ -34,8 +34,17 @@ public class TenantProvisioning {
     @Column(nullable = false, length = 24)
     private ProvisioningStatus status;
 
+    @Column(name = "failure_code", length = 100)
+    private String failureCode;
+
     @Column(name = "last_error", length = 1000)
     private String lastError;
+
+    @Column(name = "started_at")
+    private Instant startedAt;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: tenantguard-app
+  labels:
+    app.kubernetes.io/name: prometheus
+    app.kubernetes.io/part-of: tenantguard-oms
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+
+    scrape_configs:
+      - job_name: kubernetes-services
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces:
+              names:
+                - tenantguard-app
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace]
+            action: keep
+            regex: tenantguard-app
+          - source_labels: [__meta_kubernetes_service_name]
+            action: keep
+            regex: auth-service|tenant-service|order-service
+          - source_labels: [__meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: management
+          - source_labels: [__meta_kubernetes_service_name]
+            target_label: job
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod

@@ -2,9 +2,15 @@ package com.orderservice.platform.repository;
 
 import com.orderservice.platform.entity.ProvisioningStatus;
 import com.orderservice.platform.entity.TenantSchemaRegistry;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,6 +35,28 @@ public interface TenantSchemaRegistryRepository
      * @return the registry row if it exists
      */
     Optional<TenantSchemaRegistry> findByTenantId(UUID tenantId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM TenantSchemaRegistry r WHERE r.tenantId = :tenantId")
+    Optional<TenantSchemaRegistry> findByTenantIdForUpdate(@Param("tenantId") UUID tenantId);
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO order_service.tenant_schema_registry (
+                tenant_id, schema_name, provisioning_status, provisioning_request_id,
+                last_event_id, created_at, updated_at
+            ) VALUES (
+                :tenantId, :schemaName, 'PENDING', :provisioningRequestId,
+                :lastEventId, :now, :now
+            )
+            ON CONFLICT (tenant_id) DO NOTHING
+            """, nativeQuery = true)
+    void insertPendingIfAbsent(
+            @Param("tenantId") UUID tenantId,
+            @Param("schemaName") String schemaName,
+            @Param("provisioningRequestId") String provisioningRequestId,
+            @Param("lastEventId") UUID lastEventId,
+            @Param("now") OffsetDateTime now);
 
     /**
      * Returns {@code true} when the tenant has a registry entry in the requested state.

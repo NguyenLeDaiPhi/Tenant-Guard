@@ -38,6 +38,9 @@ spec:
             - name: http
               containerPort: 8082
               protocol: TCP
+            - name: management
+              containerPort: 9090
+              protocol: TCP
           resources:
             requests:
               cpu: 250m
@@ -48,21 +51,21 @@ spec:
           startupProbe:
             httpGet:
               path: /actuator/health
-              port: http
+              port: management
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: http
+              port: management
             periodSeconds: 5
             timeoutSeconds: 2
             failureThreshold: 2
@@ -72,6 +75,8 @@ spec:
                 configMapKeyRef:
                   name: tenant-service-config
                   key: SERVER_PORT
+            - name: MANAGEMENT_SERVER_PORT
+              value: "9090"
             - name: DATABASE_URL
               valueFrom:
                 configMapKeyRef:
