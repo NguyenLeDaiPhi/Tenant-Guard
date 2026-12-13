@@ -1,9 +1,10 @@
 package com.tenant.service.tenant.dto;
 
 import com.tenant.service.membership.entity.MembershipRole;
-import com.tenant.service.tenant.entity.TenantStatus;
+import com.tenant.service.provisioning.entity.ProvisioningStatus;
 import com.tenant.service.subscription.dto.EntitlementResponse;
 import com.tenant.service.subscription.entity.TenantSubscriptionStatus;
+import com.tenant.service.tenant.entity.TenantStatus;
 
 import java.time.Instant;
 import java.util.List;
@@ -17,7 +18,8 @@ public record TenantResponse(
         TenantStatus status,
         Instant createdAt,
         MembershipRole currentUserRole,
-        SubscriptionResponse subscription) {
+        SubscriptionResponse subscription,
+        ProvisioningResponse provisioning) {
 
     public record SubscriptionResponse(
             TenantSubscriptionStatus status,
@@ -26,5 +28,15 @@ public record TenantResponse(
             Instant selectedAt,
             Instant startedAt,
             List<EntitlementResponse> entitlements) {
+    }
+
+    public record ProvisioningResponse(
+            UUID provisioningRequestId,
+            ProvisioningStatus status,
+            String failureCode,
+            String lastError,
+            Instant startedAt,
+            Instant completedAt,
+            Instant updatedAt) {
     }
 }

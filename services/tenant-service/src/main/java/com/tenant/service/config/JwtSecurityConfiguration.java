@@ -1,11 +1,15 @@
 package com.tenant.service.config;
 
+import com.tenant.service.security.InternalServiceAuthFilter;
+import com.tenant.service.security.TenantInternalSecurityProperties;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
@@ -14,7 +18,9 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 
 import java.util.UUID;
@@ -65,14 +71,29 @@ public class JwtSecurityConfiguration {
     }
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            TenantInternalSecurityProperties internalSecurityProperties) throws Exception {
+        InternalServiceAuthFilter internalServiceAuthFilter =
+                new InternalServiceAuthFilter(internalSecurityProperties);
+
         return http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(new BearerTokenAuthenticationEntryPoint()))
+                .addFilterBefore(internalServiceAuthFilter, BearerTokenAuthenticationFilter.class)
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/internal/**").access((authentication, context) -> {
+                            boolean serviceVerified = Boolean.TRUE.equals(
+                                    context.getRequest().getAttribute(InternalServiceAuthFilter.INTERNAL_SERVICE_ATTR));
+                            Authentication auth = authentication.get();
+                            boolean jwtVerified = auth != null
+                                    && auth.isAuthenticated()
+                                    && auth instanceof JwtAuthenticationToken;
+                            return new AuthorizationDecision(serviceVerified && jwtVerified);
+                        })
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer.jwt(Customizer.withDefaults()))
                 .build();

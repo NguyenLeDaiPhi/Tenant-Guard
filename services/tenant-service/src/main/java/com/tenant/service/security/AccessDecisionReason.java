@@ -1,0 +1,13 @@
+package com.tenant.service.security;
+
+public enum AccessDecisionReason {
+    AUTHORIZED,
+    TENANT_NOT_FOUND,
+    TENANT_SUSPENDED,
+    TENANT_DEACTIVATED,
+    MEMBERSHIP_NOT_FOUND,
+    MEMBERSHIP_INACTIVE,
+    INSUFFICIENT_PERMISSION,
+    FEATURE_NOT_ENTITLED,
+    TENANT_NOT_READY
+}

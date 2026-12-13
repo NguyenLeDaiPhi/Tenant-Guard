@@ -14,6 +14,21 @@ spring:
         default_schema: order_service
   flyway:
     enabled: false  # We manage Flyway programmatically for multi-schema support
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: ${ORDER_PROVISIONING_PREFETCH:10}
+        concurrency: ${ORDER_PROVISIONING_CONCURRENCY:2}
+        max-concurrency: ${ORDER_PROVISIONING_MAX_CONCURRENCY:4}
+        default-requeue-rejected: false
+        auto-startup: ${ORDER_RABBITMQ_LISTENER_AUTO_STARTUP:true}
 
 server:
   port: ${SERVER_PORT:8083}
@@ -24,6 +39,13 @@ auth:
     audience: ${AUTH_JWT_AUDIENCE:tenantguard-api}
     jwk-set-uri: ${AUTH_JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
 
+tenant:
+  service:
+    base-url: ${TENANT_SERVICE_BASE_URL:http://localhost:8082}
+    internal-service-token: ${TENANT_INTERNAL_SERVICE_TOKEN:}
+    connect-timeout: ${TENANT_SERVICE_CONNECT_TIMEOUT:PT2S}
+    read-timeout: ${TENANT_SERVICE_READ_TIMEOUT:PT3S}
+
 order:
   service:
     internal-secret: ${ORDER_INTERNAL_SECRET:}
@@ -31,13 +53,51 @@ order:
       username: ${ORDER_MIGRATION_USERNAME:order_service_migrator}
       password: ${ORDER_MIGRATION_PASSWORD:}
       url: ${DATABASE_URL:jdbc:postgresql://localhost:5433/tenantguard}
+  provisioning:
+    lease-duration: ${ORDER_PROVISIONING_LEASE_DURATION:PT5M}
+    consumer:
+      max-attempts: ${ORDER_PROVISIONING_CONSUMER_MAX_ATTEMPTS:3}
+      initial-backoff: ${ORDER_PROVISIONING_CONSUMER_INITIAL_BACKOFF:PT1S}
+      max-backoff: ${ORDER_PROVISIONING_CONSUMER_MAX_BACKOFF:PT10S}
+    rabbitmq:
+      request-exchange: ${TENANT_PROVISIONING_EXCHANGE:tenantguard.provisioning}
+      request-queue: ${TENANT_PROVISIONING_QUEUE:order.tenant-provisioning}
+      request-routing-key: ${TENANT_PROVISIONING_ROUTING_KEY:tenant.provisioning.requested}
+      request-dlx: ${TENANT_PROVISIONING_DLX:tenantguard.provisioning.dlx}
+      request-dlq: ${TENANT_PROVISIONING_DLQ:order.tenant-provisioning.dlq}
+      request-dlq-routing-key: ${TENANT_PROVISIONING_DLQ_ROUTING_KEY:tenant.provisioning.requested.dlq}
+      result-exchange: ${ORDER_EVENTS_EXCHANGE:order.events}
+      result-completed-routing-key: ${ORDER_PROVISIONING_COMPLETED_ROUTING_KEY:order.provisioning.completed}
+      result-failed-routing-key: ${ORDER_PROVISIONING_FAILED_ROUTING_KEY:order.provisioning.failed}
+      result-queue: ${TENANT_PROVISIONING_RESULT_QUEUE:tenant.provisioning-result.queue}
+      result-dlx: ${ORDER_EVENTS_DLX:order.events.dlx}
+      result-dlq: ${TENANT_PROVISIONING_RESULT_DLQ:tenant.provisioning-result.dlq}
+      result-dlq-routing-key: ${ORDER_PROVISIONING_RESULT_DLQ_ROUTING_KEY:order.provisioning.result.dlq}
+  outbox:
+    relay:
+      enabled: ${ORDER_OUTBOX_RELAY_ENABLED:true}
+    batch-size: ${ORDER_OUTBOX_BATCH_SIZE:20}
+    poll-interval-ms: ${ORDER_OUTBOX_POLL_INTERVAL_MS:2000}
+    lease-duration: ${ORDER_OUTBOX_LEASE_DURATION:PT30S}
+    publish-timeout: ${ORDER_OUTBOX_PUBLISH_TIMEOUT:PT5S}
+    max-attempts: ${ORDER_OUTBOX_MAX_ATTEMPTS:5}
+    initial-backoff: ${ORDER_OUTBOX_INITIAL_BACKOFF:PT2S}
+    max-backoff: ${ORDER_OUTBOX_MAX_BACKOFF:PT5M}
 
 management:
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:9090}
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http:
+          server:
+            requests: true

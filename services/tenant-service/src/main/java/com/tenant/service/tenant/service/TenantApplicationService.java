@@ -14,6 +14,7 @@ import com.tenant.service.provisioning.entity.TenantProvisioning;
 import com.tenant.service.provisioning.event.TenantProvisioningRequestedEvent;
 import com.tenant.service.provisioning.repository.TenantProvisioningRepository;
 import com.tenant.service.security.TenantAuthorizationService;
+import com.tenant.service.security.TenantPermission;
 import com.tenant.service.subscription.dto.EntitlementResponse;
 import com.tenant.service.subscription.entity.EntitlementType;
 import com.tenant.service.subscription.entity.PlanEntitlement;
@@ -84,7 +85,7 @@ public class TenantApplicationService {
                 .name(request.name().trim())
                 .slug(request.slug().trim())
                 .ownerUserId(ownerUserId)
-                .status(TenantStatus.ACTIVE)  
+                .status(TenantStatus.ACTIVE)
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
@@ -126,12 +127,10 @@ public class TenantApplicationService {
                 .map(entitlement -> snapshot(subscription.getId(), entitlement)).toList();
         subscriptionEntitlementRepository.saveAll(snapshots);
 
-        // Business rule: only tenants with an ACTIVE subscription (e.g., zero-price FREE plans)
-        // are immediately eligible for Order Service schema provisioning. Paid plans in PENDING_PAYMENT
-        // await payment confirmation before provisioning is requested.
+        TenantProvisioning provisioning = null;
         if (subscription.getStatus() == TenantSubscriptionStatus.ACTIVE) {
             UUID provisioningRequestId = UUID.randomUUID();
-            tenantProvisioningRepository.save(TenantProvisioning.builder()
+            provisioning = tenantProvisioningRepository.save(TenantProvisioning.builder()
                     .id(provisioningRequestId)
                     .tenantId(tenantId)
                     .status(ProvisioningStatus.PENDING)
@@ -143,7 +142,7 @@ public class TenantApplicationService {
             TenantProvisioningRequestedEvent event = TenantProvisioningRequestedEvent.of(
                     eventId, tenantId, provisioningRequestId, now);
             String payload = objectMapper.writeValueAsString(event);
-                
+
             outboxEventRepository.save(OutboxEvent.builder()
                     .id(eventId)
                     .aggregateType(AGGREGATE_TYPE_TENANT)
@@ -159,7 +158,7 @@ public class TenantApplicationService {
         }
 
         return response(tenant, ownerMembership, subscription, selectedPlan.plan().getCode(),
-                selectedPlan.version().getVersion(), snapshots);
+                selectedPlan.version().getVersion(), snapshots, provisioning);
     }
 
     @Transactional(readOnly = true)
@@ -176,22 +175,38 @@ public class TenantApplicationService {
 
     @Transactional(readOnly = true)
     public TenantResponse get(UUID tenantId, UUID userId) {
-        Tenant tenant = authorizationService.requireActiveMember(tenantId, userId);
-        TenantMembership membership = membershipRepository
-                .findByTenantIdAndUserIdAndStatus(tenantId, userId, MembershipStatus.ACTIVE)
-                .orElseThrow(ResourceNotFoundException::new);
+        Tenant tenant = authorizationService.requirePermission(tenantId, userId, TenantPermission.TENANT_READ);
+        TenantMembership membership = authorizationService.requireActiveMembership(tenantId, userId);
         return responseFor(tenant, membership);
+    }
+
+    @Transactional(readOnly = true)
+    public TenantResponse.ProvisioningResponse getProvisioning(UUID tenantId, UUID userId) {
+        authorizationService.requirePermission(tenantId, userId, TenantPermission.TENANT_READ);
+        TenantProvisioning provisioning = tenantProvisioningRepository.findByTenantId(tenantId)
+                .orElse(null);
+        return toProvisioningResponse(provisioning);
+    }
+
+    @Transactional(readOnly = true)
+    public TenantResponse.SubscriptionResponse getSubscription(UUID tenantId, UUID userId) {
+        Tenant tenant = authorizationService.requirePermission(tenantId, userId, TenantPermission.TENANT_READ);
+        TenantSubscription subscription = subscriptionRepository.findByTenantId(tenant.getId())
+                .orElseThrow(ResourceNotFoundException::new);
+        var planVersion = planService.versionById(subscription.getPlanVersionId());
+        var plan = planService.planById(planVersion.getPlanId());
+        List<SubscriptionEntitlement> snapshots =
+                subscriptionEntitlementRepository.findAllBySubscriptionIdOrderByEntitlementKeyAsc(subscription.getId());
+        return toSubscriptionResponse(subscription, plan.getCode(), planVersion.getVersion(), snapshots);
     }
 
     @Transactional
     public TenantResponse updateName(UUID tenantId, UUID userId, String name) {
-        Tenant tenant = authorizationService.requireOwner(tenantId, userId);
+        Tenant tenant = authorizationService.requirePermission(tenantId, userId, TenantPermission.TENANT_UPDATE);
         tenant.setName(name.trim());
         tenant.setUpdatedAt(Instant.now());
         tenantRepository.save(tenant);
-        TenantMembership membership = membershipRepository
-                .findByTenantIdAndUserIdAndStatus(tenantId, userId, MembershipStatus.ACTIVE)
-                .orElseThrow(ResourceNotFoundException::new);
+        TenantMembership membership = authorizationService.requireActiveMembership(tenantId, userId);
         return responseFor(tenant, membership);
     }
 
@@ -202,7 +217,9 @@ public class TenantApplicationService {
         var plan = planService.planById(planVersion.getPlanId());
         List<SubscriptionEntitlement> snapshots =
                 subscriptionEntitlementRepository.findAllBySubscriptionIdOrderByEntitlementKeyAsc(subscription.getId());
-        return response(tenant, membership, subscription, plan.getCode(), planVersion.getVersion(), snapshots);
+        TenantProvisioning provisioning = tenantProvisioningRepository.findByTenantId(tenant.getId()).orElse(null);
+        return response(tenant, membership, subscription, plan.getCode(), planVersion.getVersion(),
+                snapshots, provisioning);
     }
 
     private static TenantResponse response(
@@ -211,11 +228,8 @@ public class TenantApplicationService {
             TenantSubscription subscription,
             String planCode,
             int planVersion,
-            List<SubscriptionEntitlement> snapshots) {
-        List<EntitlementResponse> entitlements = snapshots.stream()
-                .map(value -> new EntitlementResponse(
-                        value.getEntitlementKey(), value.getValueType(), value.value(), value.getUnit()))
-                .toList();
+            List<SubscriptionEntitlement> snapshots,
+            TenantProvisioning provisioning) {
         return new TenantResponse(
                 tenant.getId(),
                 tenant.getName(),
@@ -224,13 +238,41 @@ public class TenantApplicationService {
                 tenant.getStatus(),
                 tenant.getCreatedAt(),
                 membership.getRole(),
-                new TenantResponse.SubscriptionResponse(
-                        subscription.getStatus(),
-                        planCode,
-                        planVersion,
-                        subscription.getSelectedAt(),
-                        subscription.getStartedAt(),
-                        entitlements));
+                toSubscriptionResponse(subscription, planCode, planVersion, snapshots),
+                toProvisioningResponse(provisioning));
+    }
+
+    private static TenantResponse.SubscriptionResponse toSubscriptionResponse(
+            TenantSubscription subscription,
+            String planCode,
+            int planVersion,
+            List<SubscriptionEntitlement> snapshots) {
+        List<EntitlementResponse> entitlements = snapshots.stream()
+                .map(value -> new EntitlementResponse(
+                        value.getEntitlementKey(), value.getValueType(), value.value(), value.getUnit()))
+                .toList();
+        return new TenantResponse.SubscriptionResponse(
+                subscription.getStatus(),
+                planCode,
+                planVersion,
+                subscription.getSelectedAt(),
+                subscription.getStartedAt(),
+                entitlements);
+    }
+
+    private static TenantResponse.ProvisioningResponse toProvisioningResponse(TenantProvisioning provisioning) {
+        if (provisioning == null) {
+            return new TenantResponse.ProvisioningResponse(
+                    null, null, null, null, null, null, null);
+        }
+        return new TenantResponse.ProvisioningResponse(
+                provisioning.getId(),
+                provisioning.getStatus(),
+                provisioning.getFailureCode(),
+                provisioning.getLastError(),
+                provisioning.getStartedAt(),
+                provisioning.getCompletedAt(),
+                provisioning.getUpdatedAt());
     }
 
     private static SubscriptionEntitlement snapshot(UUID subscriptionId, PlanEntitlement source) {

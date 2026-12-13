@@ -1,5 +1,6 @@
 package com.tenant.service.membership.controller;
 
+import com.tenant.service.membership.dto.CurrentMembershipResponse;
 import com.tenant.service.membership.dto.MembershipResponse;
 import com.tenant.service.membership.service.MembershipService;
 import com.tenant.service.security.CurrentUserProvider;
@@ -28,5 +29,10 @@ public class TenantMembershipController {
     @GetMapping
     public List<MembershipResponse> listTenantMemberships(@PathVariable UUID tenantId) {
         return membershipService.listTenantMemberships(tenantId, currentUserProvider.userId());
+    }
+
+    @GetMapping("/me")
+    public CurrentMembershipResponse getCurrentMembership(@PathVariable UUID tenantId) {
+        return membershipService.getCurrentMembership(tenantId, currentUserProvider.userId());
     }
 }

@@ -3,7 +3,6 @@ package com.orderservice.tenancy.provisioning;
 import com.orderservice.config.OrderMigrationProperties;
 import com.orderservice.platform.entity.ProvisioningStatus;
 import com.orderservice.platform.entity.TenantSchemaRegistry;
-import com.orderservice.platform.repository.TenantSchemaRegistryHelper;
 import com.orderservice.platform.repository.TenantSchemaRegistryRepository;
 import com.orderservice.tenancy.context.SchemaNameDeriver;
 import org.flywaydb.core.Flyway;
@@ -11,109 +10,99 @@ import org.flywaydb.core.api.MigrationInfo;
 import org.flywaydb.core.api.MigrationInfoService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.OffsetDateTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Implements the tenant schema provisioning workflow for Order Service.
+ * Orchestrates tenant schema provisioning in the Order Service using short metadata
+ * transactions, a PostgreSQL session advisory lock during DDL/Flyway execution, and
+ * transactional outbox result recording.
  */
 @Service
 public class TenantProvisioningService {
 
     private static final Logger log = LoggerFactory.getLogger(TenantProvisioningService.class);
 
-    private static final String TENANT_MIGRATION_LOCATION = "classpath:db/tenant-migration/";
     private static final String TENANT_HISTORY_TABLE = "flyway_schema_history";
     private static final String RUNTIME_ROLE = "order_service";
 
     private final TenantSchemaRegistryRepository registryRepository;
-    private final TenantSchemaRegistryHelper registryHelper;
+    private final TenantProvisioningPersistenceService persistenceService;
     private final OrderMigrationProperties migrationProperties;
     private final DataSource dataSource;
+    private final OrderProvisioningMetrics metrics;
+    private final String tenantMigrationLocation;
 
-    public TenantProvisioningService(TenantSchemaRegistryRepository registryRepository,
-                                     TenantSchemaRegistryHelper registryHelper,
-                                     OrderMigrationProperties migrationProperties,
-                                     DataSource dataSource) {
+    public TenantProvisioningService(
+            TenantSchemaRegistryRepository registryRepository,
+            TenantProvisioningPersistenceService persistenceService,
+            OrderMigrationProperties migrationProperties,
+            DataSource dataSource,
+            OrderProvisioningMetrics metrics,
+            @Value("${order.service.migration.tenant-locations:classpath:db/tenant-migration/}")
+            String tenantMigrationLocation) {
         this.registryRepository = registryRepository;
-        this.registryHelper = registryHelper;
+        this.persistenceService = persistenceService;
         this.migrationProperties = migrationProperties;
         this.dataSource = dataSource;
+        this.metrics = metrics;
+        this.tenantMigrationLocation = tenantMigrationLocation;
     }
 
-    @Transactional
     public ProvisioningResult provision(ProvisioningRequest request) {
-        UUID tenantId = request.tenantId();
-        String provisioningRequestId = request.provisioningRequestId();
+        return executeProvisioning(
+                request.tenantId(),
+                request.provisioningRequestId(),
+                null,
+                null);
+    }
 
-        // 1. Derive schema name
-        String schemaName = SchemaNameDeriver.derive(tenantId);
-
-        log.info("Provisioning request: tenantId={}, requestId={}, schema={}",
-                tenantId, provisioningRequestId, schemaName);
-
-        // 2. Idempotency check: already READY?
-        Optional<TenantSchemaRegistry> existing = registryRepository.findByTenantId(tenantId);
-        if (existing.isPresent()) {
-            TenantSchemaRegistry reg = existing.get();
-            if (reg.getProvisioningStatus() == ProvisioningStatus.READY) {
-                log.info("Idempotent return for tenantId={} (already READY)", tenantId);
-                return new ProvisioningResult(
-                        tenantId,
-                        ProvisioningStatus.READY,
-                        schemaName,
-                        reg.getSchemaVersion(),
-                        null,
-                        "Tenant schema already provisioned (idempotent).");
-            }
+    public ProvisioningResult provisionFromEvent(
+            UUID eventId,
+            String eventType,
+            UUID tenantId,
+            UUID provisioningRequestId) {
+        if (eventId == null) {
+            throw new IllegalArgumentException("eventId must not be null");
         }
-
-        // 3. Acquire transaction-scoped PostgreSQL advisory lock
-        long lockKey = advisoryLockKey(tenantId);
-        if (!tryAdvisoryLock(lockKey)) {
-            log.warn("Advisory lock not acquired for tenantId={} (another provisioning in progress)", tenantId);
-            throw new TenantProvisioningException(
-                    tenantId,
-                    "PROVISIONING",
-                    "PROVISIONING_LOCKED",
-                    "Another provisioning operation is in progress for this tenant. Retry shortly.",
-                    true,
-                    null);
+        if (provisioningRequestId == null) {
+            throw new IllegalArgumentException("provisioningRequestId must not be null");
         }
+        return executeProvisioning(
+                tenantId,
+                provisioningRequestId.toString(),
+                eventId,
+                eventType);
+    }
 
-        // 4. Update registry to PROVISIONING
-        TenantSchemaRegistry registry = upsertToProvisioning(existing, tenantId, schemaName, provisioningRequestId);
-
-        // 5. Execute schema creation and migrations using migrator credentials
-        try {
-            String schemaVersion = createSchemaAndMigrate(schemaName);
-            return markReady(registry, schemaVersion);
-        } catch (Exception ex) {
-            log.error("Provisioning failed for tenantId={}, schema={}: {}",
-                    tenantId, schemaName, ex.getMessage(), ex);
-            String errorCode = errorCodeFor(ex);
-            String safeMsg = safeErrorMessage(ex);
-            registryHelper.recordFailure(tenantId, errorCode, safeMsg);
-            throw new TenantProvisioningException(
-                    tenantId,
-                    "FAILED",
-                    errorCode,
-                    safeMsg,
-                    false,
-                    ex);
-        }
+    public void recordTerminalConsumerFailure(
+            UUID eventId,
+            String eventType,
+            UUID tenantId,
+            UUID provisioningRequestId,
+            String errorCode,
+            String safeMessage) {
+        persistenceService.completeFailure(
+                tenantId,
+                provisioningRequestId != null ? provisioningRequestId.toString() : null,
+                eventId,
+                eventType,
+                errorCode,
+                safeMessage,
+                true);
     }
 
     @Transactional(readOnly = true)
@@ -136,71 +125,115 @@ public class TenantProvisioningService {
                 statusMessage(reg.getProvisioningStatus()));
     }
 
-    private TenantSchemaRegistry upsertToProvisioning(Optional<TenantSchemaRegistry> existing,
-                                                      UUID tenantId,
-                                                      String schemaName,
-                                                      String provisioningRequestId) {
-        OffsetDateTime now = OffsetDateTime.now();
+    private ProvisioningResult executeProvisioning(
+            UUID tenantId,
+            String provisioningRequestId,
+            UUID eventId,
+            String eventType) {
 
-        if (existing.isPresent()) {
-            TenantSchemaRegistry reg = existing.get();
-            reg.setProvisioningStatus(ProvisioningStatus.PROVISIONING);
-            reg.setSchemaName(schemaName);
-            reg.setProvisioningRequestId(provisioningRequestId);
-            reg.setErrorCode(null);
-            reg.setErrorMessage(null);
-            reg.setSchemaVersion(null);
-            reg.setUpdatedAt(now);
-            return registryRepository.save(reg);
+        String schemaName = SchemaNameDeriver.derive(tenantId);
+        Instant startedAt = Instant.now();
+
+        log.info("Starting provisioning check: eventId={}, eventType={}, tenantId={}, provisioningRequestId={}, schema={}",
+                eventId, eventType, tenantId, provisioningRequestId, schemaName);
+
+        // Short Tx 1: Idempotency check + row-locked transition to PROVISIONING
+        TenantProvisioningPersistenceService.BeginResult beginResult =
+                persistenceService.beginProvisioning(tenantId, schemaName, provisioningRequestId, eventId, eventType);
+
+        if (beginResult.action() != TenantProvisioningPersistenceService.BeginAction.PROCEED) {
+            metrics.recordDuplicate();
+            log.info("Idempotent provisioning return: eventId={}, tenantId={}, provisioningRequestId={}, status={}",
+                    eventId, tenantId, provisioningRequestId, beginResult.existingResult().provisioningStatus());
+            return beginResult.existingResult();
         }
 
-        TenantSchemaRegistry reg = TenantSchemaRegistry.builder()
-                .tenantId(tenantId)
-                .schemaName(schemaName)
-                .provisioningStatus(ProvisioningStatus.PROVISIONING)
-                .provisioningRequestId(provisioningRequestId)
-                .createdAt(now)
-                .updatedAt(now)
-                .build();
-        return registryRepository.save(reg);
-    }
+        // Non-transactional DDL + Flyway phase guarded by PostgreSQL session advisory lock
+        try {
+            String schemaVersion = createSchemaAndMigrateWithAdvisoryLock(tenantId, schemaName);
 
-    private ProvisioningResult markReady(TenantSchemaRegistry registry, String schemaVersion) {
-        registry.setProvisioningStatus(ProvisioningStatus.READY);
-        registry.setSchemaVersion(schemaVersion);
-        registry.setErrorCode(null);
-        registry.setErrorMessage(null);
-        registry.setUpdatedAt(OffsetDateTime.now());
-        registryRepository.save(registry);
+            // Short Tx 2a: Persist READY + processed_events + TenantProvisioningCompleted outbox
+            ProvisioningResult result = persistenceService.completeSuccess(
+                    tenantId, schemaName, provisioningRequestId, eventId, eventType, schemaVersion);
 
-        log.info("Provisioning READY: tenantId={}, schema={}, version={}",
-                registry.getTenantId(), registry.getSchemaName(), schemaVersion);
+            metrics.recordSuccess(Duration.between(startedAt, Instant.now()));
+            log.info("Provisioning completed READY: eventId={}, tenantId={}, provisioningRequestId={}, schema={}, version={}",
+                    eventId, tenantId, provisioningRequestId, schemaName, schemaVersion);
+            return result;
 
-        return new ProvisioningResult(
-                registry.getTenantId(),
-                ProvisioningStatus.READY,
-                registry.getSchemaName(),
-                schemaVersion,
-                null,
-                "Tenant schema provisioned successfully.");
-    }
-
-    private String createSchemaAndMigrate(String schemaName) {
-        try (Connection conn = migrationConnection()) {
-            conn.setAutoCommit(false);
-            try {
-                createSchema(conn, schemaName);
-                grantSchemaPrivileges(conn, schemaName);
-                conn.commit();
-            } catch (Exception e) {
-                conn.rollback();
-                throw e;
+        } catch (TenantProvisioningException tpe) {
+            if (tpe.isConflict()) {
+                throw tpe;
             }
-        } catch (SQLException ex) {
-            throw new RuntimeException("Schema creation or grant failed for schema " + schemaName, ex);
+            metrics.recordFailure();
+            persistenceService.completeFailure(
+                    tenantId, provisioningRequestId, eventId, eventType,
+                    tpe.getErrorCode(), tpe.getMessage(), true);
+            throw tpe;
+
+        } catch (Exception ex) {
+            metrics.recordFailure();
+            String errorCode = errorCodeFor(ex);
+            String safeMsg = safeErrorMessage(ex);
+            log.error("Provisioning failed: eventId={}, tenantId={}, provisioningRequestId={}, schema={}, errorCode={}",
+                    eventId, tenantId, provisioningRequestId, schemaName, errorCode, ex);
+
+            persistenceService.completeFailure(
+                    tenantId, provisioningRequestId, eventId, eventType,
+                    errorCode, safeMsg, true);
+
+            throw new TenantProvisioningException(
+                    tenantId,
+                    "FAILED",
+                    errorCode,
+                    safeMsg,
+                    false,
+                    ex);
+        }
+    }
+
+    private String createSchemaAndMigrateWithAdvisoryLock(UUID tenantId, String schemaName) {
+        if (!SchemaNameDeriver.isValid(schemaName)) {
+            throw new IllegalStateException("Derived schema name failed allowlist validation: " + schemaName);
         }
 
-        return runTenantFlyway(schemaName);
+        long lockKey = advisoryLockKey(tenantId);
+        try (Connection lockConn = migrationConnection()) {
+            if (!trySessionAdvisoryLock(lockConn, lockKey)) {
+                log.warn("PostgreSQL advisory lock already held for tenantId={}", tenantId);
+                throw new TenantProvisioningException(
+                        tenantId,
+                        "PROVISIONING",
+                        "PROVISIONING_LOCKED",
+                        "Another provisioning operation holds the schema lock for this tenant. Retry shortly.",
+                        true,
+                        null);
+            }
+            try {
+                createSchemaAndGrant(lockConn, schemaName);
+                return runTenantFlyway(schemaName);
+            } finally {
+                releaseSessionAdvisoryLock(lockConn, lockKey);
+            }
+        } catch (TenantProvisioningException tpe) {
+            throw tpe;
+        } catch (SQLException ex) {
+            throw new RuntimeException("Schema creation or migration lock acquisition failed for schema " + schemaName, ex);
+        }
+    }
+
+    private void createSchemaAndGrant(Connection conn, String schemaName) throws SQLException {
+        conn.setAutoCommit(false);
+        try {
+            createSchema(conn, schemaName);
+            grantSchemaPrivileges(conn, schemaName);
+            conn.commit();
+        } catch (Exception e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(true);
+        }
     }
 
     private void createSchema(Connection conn, String schemaName) throws SQLException {
@@ -222,7 +255,7 @@ public class TenantProvisioningService {
 
     private String runTenantFlyway(String schemaName) {
         log.info("Running tenant Flyway migration for schema '{}', location: {}",
-                schemaName, TENANT_MIGRATION_LOCATION);
+                schemaName, tenantMigrationLocation);
 
         String flywayUrl = migrationProperties.url() != null && !migrationProperties.url().isBlank()
                 ? migrationProperties.url() : getDatasourceUrl();
@@ -236,18 +269,17 @@ public class TenantProvisioningService {
                 .schemas(schemaName)
                 .defaultSchema(schemaName)
                 .table(TENANT_HISTORY_TABLE)
-                .locations(TENANT_MIGRATION_LOCATION)
+                .locations(tenantMigrationLocation)
                 .createSchemas(false)
                 .baselineOnMigrate(false)
                 .validateOnMigrate(true)
                 .load();
 
         var result = flyway.migrate();
-        log.info("Tenant Flyway migration complete for schema '{}': {} migration(s) applied, version → {}",
+        log.info("Tenant Flyway migration complete for schema '{}': {} migration(s) applied, version -> {}",
                 schemaName, result.migrationsExecuted, result.targetSchemaVersion);
 
         verifyMigrationState(flyway, schemaName);
-
         grantOnMigratedTables(schemaName);
 
         return result.targetSchemaVersion != null ? result.targetSchemaVersion : "0";
@@ -279,18 +311,21 @@ public class TenantProvisioningService {
         }
     }
 
-    private boolean tryAdvisoryLock(long lockKey) {
-        Connection conn = DataSourceUtils.getConnection(dataSource);
-        try (PreparedStatement ps = conn.prepareStatement("SELECT pg_try_advisory_xact_lock(?)")) {
+    private boolean trySessionAdvisoryLock(Connection conn, long lockKey) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT pg_try_advisory_lock(?)")) {
             ps.setLong(1, lockKey);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() && rs.getBoolean(1);
             }
+        }
+    }
+
+    private void releaseSessionAdvisoryLock(Connection conn, long lockKey) {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT pg_advisory_unlock(?)")) {
+            ps.setLong(1, lockKey);
+            ps.execute();
         } catch (SQLException ex) {
-            log.error("Advisory lock query failed: {}", ex.getMessage(), ex);
-            throw new RuntimeException("Failed to acquire provisioning lock", ex);
-        } finally {
-            DataSourceUtils.releaseConnection(conn, dataSource);
+            log.warn("Failed to release PostgreSQL advisory lock {}: {}", lockKey, ex.getMessage());
         }
     }
 
@@ -305,7 +340,7 @@ public class TenantProvisioningService {
                 ? migrationProperties.username() : "postgres";
         String pass = migrationProperties.password() != null ? migrationProperties.password() : "";
 
-        return java.sql.DriverManager.getConnection(url, user, pass);
+        return DriverManager.getConnection(url, user, pass);
     }
 
     private String getDatasourceUrl() {
@@ -341,7 +376,7 @@ public class TenantProvisioningService {
             case PENDING -> "Provisioning not yet started.";
             case PROVISIONING -> "Provisioning is in progress.";
             case READY -> "Tenant schema is ready.";
-            case FAILED -> "Provisioning failed. Retry via the provisioning endpoint.";
+            case FAILED -> "Provisioning failed. Retry via provisioning replay or endpoint.";
         };
     }
 }

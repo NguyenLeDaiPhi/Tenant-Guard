@@ -48,18 +48,26 @@ sequenceDiagram
         RMQ-->>Relay: Basic.Ack (confirmed)
         Relay->>DB: BEGIN Tx B: UPDATE status=PUBLISHED, published_at
         Relay->>DB: COMMIT Tx B
+    TR->>TDB: Tx B: Mark PUBLISHED (lock_owner + lock_version fenced)
     end
 ```
 
+For the full downstream Order Service consumption and result feedback loop (`order.events` -> `tenant.provisioning-result.queue`), see [Order Service Provisioning Consumer](../order-service/provisioning-consumer.md).
+
 ## 3. RabbitMQ Topology
 
-| Component | Name | Properties |
-|---|---|---|
-| Exchange | `tenantguard.provisioning` | Topic, Durable |
-| Queue | `order.tenant-provisioning` | Durable |
-| Routing Key | `tenant.provisioning.requested` | Bound to `order.tenant-provisioning` |
-| Delivery Mode | Persistent (`MessageDeliveryMode.PERSISTENT`) | Survives broker restarts |
-| Confirmations | `spring.rabbitmq.publisher-confirm-type=correlated`, `publisher-returns=true`, `mandatory=true` | Unroutable or nacked messages trigger retry |
+| Component           | Name                                                                                                  | Properties                                                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Request Exchange    | `tenantguard.provisioning`                                                                          | Topic, Durable                                                    |
+| Request Queue       | `order.tenant-provisioning`                                                                         | Durable                                                           |
+| Request Routing Key | `tenant.provisioning.requested`                                                                     | Bound to `order.tenant-provisioning`                            |
+| Result Exchange     | `order.events`                                                                                      | Topic, Durable                                                    |
+| Result Queue        | `tenant.provisioning-result.queue`                                                                  | Durable (DLX: `order.events.dlx`)                               |
+| Result Routing Keys | `order.provisioning.completed`, `order.provisioning.failed`                                       | Bound to `tenant.provisioning-result.queue`                     |
+| Result DLQ          | `tenant.provisioning-result.dlq`                                                                    | Bound to `order.events.dlx` (`order.provisioning.result.dlq`) |
+| Delivery Mode       | Persistent (`MessageDeliveryMode.PERSISTENT`)                                                       | Survives broker restarts                                          |
+| Confirmations       | `spring.rabbitmq.publisher-confirm-type=correlated`, `publisher-returns=true`, `mandatory=true` | Unroutable or nacked messages trigger retry                       |
+| Listener Ack Mode   | `AcknowledgeMode.MANUAL` (`default-requeue-rejected=false`)                                       | ACK only after DB commit; invalid/mismatched events dead-lettered |
 
 ## 4. Event Contract (`TenantProvisioningRequested`)
 
@@ -107,6 +115,7 @@ Therefore, this architecture provides **at-least-once delivery** (not exactly-on
 ## 7. Observability
 
 Micrometer metrics exposed via Actuator:
+
 - `tenant.outbox.pending.count` (gauge)
 - `tenant.outbox.events.claimed` (counter)
 - `tenant.outbox.events.published` (counter)

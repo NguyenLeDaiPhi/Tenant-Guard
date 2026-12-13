@@ -16,6 +16,8 @@ spec:
       labels:
         app.kubernetes.io/name: auth-service
     spec:
+      imagePullSecrets:
+        - name: ghcr-auth-service-pull
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -23,7 +25,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: auth-service
-          image: tenantguard/auth-service:latest
+          image: ghcr.io/nguyenledaiphi/tenant-guard/auth-service:sha-RELEASE_REQUIRED
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -48,7 +50,7 @@ spec:
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: 8081
+              port: management
             initialDelaySeconds: 30
             periodSeconds: 10
             timeoutSeconds: 3
@@ -56,7 +58,7 @@ spec:
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: 8081
+              port: management
             initialDelaySeconds: 15
             periodSeconds: 5
             timeoutSeconds: 2
@@ -64,6 +66,8 @@ spec:
           env:
             - name: SERVER_PORT
               value: "8081"
+            - name: MANAGEMENT_SERVER_PORT
+              value: "9090"
             - name: DATABASE_URL
               valueFrom:
                 configMapKeyRef:

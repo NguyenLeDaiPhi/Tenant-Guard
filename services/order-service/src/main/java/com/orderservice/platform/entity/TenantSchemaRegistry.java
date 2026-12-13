@@ -102,4 +102,16 @@ public class TenantSchemaRegistry {
     @Column(name = "updated_at", nullable = false,
             columnDefinition = "TIMESTAMPTZ")
     private OffsetDateTime updatedAt;
+
+    /** Timestamp when active provisioning started. */
+    @Column(name = "started_at", columnDefinition = "TIMESTAMPTZ")
+    private OffsetDateTime startedAt;
+
+    /** Timestamp when provisioning reached READY. */
+    @Column(name = "completed_at", columnDefinition = "TIMESTAMPTZ")
+    private OffsetDateTime completedAt;
+
+    /** Last RabbitMQ event ID processed for this tenant provisioning record. */
+    @Column(name = "last_event_id")
+    private UUID lastEventId;
 }

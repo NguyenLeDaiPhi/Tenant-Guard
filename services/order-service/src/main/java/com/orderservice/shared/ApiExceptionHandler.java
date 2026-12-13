@@ -1,9 +1,12 @@
 package com.orderservice.shared;
 
+import com.orderservice.tenancy.authorization.TenantAuthorizationUnavailableException;
+import com.orderservice.tenancy.authorization.TenantNotReadyException;
 import com.orderservice.tenancy.provisioning.TenantProvisioningException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -39,13 +42,29 @@ public class ApiExceptionHandler {
     }
 
     // -------------------------------------------------------------------------
-    // 403 Forbidden
+    // 401 / 403 / 409 / 503 Security & Tenancy Boundaries
     // -------------------------------------------------------------------------
+
+    @ExceptionHandler(AuthenticationException.class)
+    ResponseEntity<ApiError> unauthorized(AuthenticationException ex) {
+        return response(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication is required.");
+    }
 
     @ExceptionHandler({SecurityException.class, AccessDeniedException.class})
     ResponseEntity<ApiError> forbidden(Exception ex) {
         String msg = (ex.getMessage() != null && !ex.getMessage().isBlank()) ? ex.getMessage() : "Access denied.";
         return response(HttpStatus.FORBIDDEN, "FORBIDDEN", msg);
+    }
+
+    @ExceptionHandler(TenantNotReadyException.class)
+    ResponseEntity<ApiError> tenantNotReady(TenantNotReadyException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(null, ex.getProvisioningStatus(), "TENANT_NOT_READY", ex.getMessage()));
+    }
+
+    @ExceptionHandler(TenantAuthorizationUnavailableException.class)
+    ResponseEntity<ApiError> authorizationUnavailable(TenantAuthorizationUnavailableException ex) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, "AUTHORIZATION_UNAVAILABLE", ex.getMessage());
     }
 
     // -------------------------------------------------------------------------

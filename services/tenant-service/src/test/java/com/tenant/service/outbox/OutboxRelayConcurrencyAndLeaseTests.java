@@ -207,6 +207,29 @@ class OutboxRelayConcurrencyAndLeaseTests extends OutboxPostgresTestBase {
         assertThat(finalEvent.getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
     }
 
+    @Test
+    void staleWorkerCannotMarkPublishedAfterReclaim() {
+        Instant t0 = Instant.now().minusSeconds(30);
+        OutboxEvent event = savePendingEvent(UUID.randomUUID(), t0);
+
+        OutboxEvent claim1 = claimService.claimBatch("worker-1", 10, Duration.ofSeconds(1), t0).getFirst();
+        OutboxEvent claim2 = claimService.claimBatch("worker-2", 10, Duration.ofSeconds(30), t0.plusSeconds(10))
+                .getFirst();
+        assertThat(claim2.getLockVersion()).isGreaterThan(claim1.getLockVersion());
+
+        boolean staleResult = claimService.markPublished(
+                claim1.getId(), claim1.getLockOwner(), claim1.getLockVersion(), Instant.now());
+        assertThat(staleResult).isFalse();
+        assertThat(outboxEventRepository.findById(event.getId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PROCESSING);
+
+        boolean ownerResult = claimService.markPublished(
+                claim2.getId(), claim2.getLockOwner(), claim2.getLockVersion(), Instant.now());
+        assertThat(ownerResult).isTrue();
+        assertThat(outboxEventRepository.findById(event.getId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PUBLISHED);
+    }
+
     private OutboxEvent savePendingEvent(UUID tenantId, Instant nextRetryAt) {
         UUID eventId = UUID.randomUUID();
         return outboxEventRepository.saveAndFlush(OutboxEvent.builder()

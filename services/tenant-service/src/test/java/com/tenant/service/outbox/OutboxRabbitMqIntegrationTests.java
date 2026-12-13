@@ -76,6 +76,7 @@ class OutboxRabbitMqIntegrationTests extends OutboxPostgresTestBase {
         registry.add("spring.rabbitmq.password", RABBITMQ::getAdminPassword);
         registry.add("spring.rabbitmq.publisher-confirm-type", () -> "correlated");
         registry.add("spring.rabbitmq.publisher-returns", () -> "true");
+        registry.add("spring.rabbitmq.listener.simple.auto-startup", () -> "true");
     }
 
     @BeforeEach

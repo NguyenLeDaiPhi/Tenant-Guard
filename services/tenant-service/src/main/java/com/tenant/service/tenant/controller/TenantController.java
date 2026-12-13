@@ -53,6 +53,16 @@ public class TenantController {
         return tenantService.get(tenantId, currentUserProvider.userId());
     }
 
+    @GetMapping("/{tenantId}/provisioning")
+    public TenantResponse.ProvisioningResponse getProvisioning(@PathVariable UUID tenantId) {
+        return tenantService.getProvisioning(tenantId, currentUserProvider.userId());
+    }
+
+    @GetMapping("/{tenantId}/subscription")
+    public TenantResponse.SubscriptionResponse getSubscription(@PathVariable UUID tenantId) {
+        return tenantService.getSubscription(tenantId, currentUserProvider.userId());
+    }
+
     @PatchMapping("/{tenantId}")
     public TenantResponse update(
             @PathVariable UUID tenantId,
