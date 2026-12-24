@@ -25,7 +25,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: auth-service
-          image: ghcr.io/nguyenledaiphi/tenant-guard/auth-service:sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+          image: ghcr.io/nguyenledaiphi/tenant-guard/auth-service:sha-1c1fb8426a9e35e69021b115d7acc51f71654060
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -145,4 +145,11 @@ spec:
                   name: auth-service-mail-credentials
                   key: MAIL_PASSWORD
                   optional: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
 

@@ -8,13 +8,21 @@ resources:
 
 images:
   - name: ghcr.io/nguyenledaiphi/tenant-guard/auth-service
-    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+    newTag: sha-1c1fb8426a9e35e69021b115d7acc51f71654060
   - name: ghcr.io/nguyenledaiphi/tenant-guard/tenant-service
-    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+    newTag: sha-50c073c2d843a3457cb45c9c3999dc9047d6ad1d
   - name: ghcr.io/nguyenledaiphi/tenant-guard/order-service
-    newTag: sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+    newTag: sha-8716a23428d90b6e59b90b5a377d78b16c1b0bb6
 
 patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ^(auth-service|tenant-service|order-service)$
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/imagePullSecrets
   - target:
       version: v1
       kind: ConfigMap

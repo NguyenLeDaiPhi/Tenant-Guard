@@ -12,3 +12,4 @@ configMapGenerator:
     files:
       - init/00-bootstrap.sh
       - init/tenant-registry-bootstrap.sql
+      - init/01-reconcile-existing-migration-roles.sql

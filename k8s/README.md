@@ -68,14 +68,20 @@ Kubernetes references as deployable.
 ## GHCR credentials
 
 GHCR packages are private unless explicitly made public. Kubernetes Deployments
-refer to the same `ghcr-auth-service-pull` Secret because one read-only package
-token for this owner can be used to pull all three private packages. This
-runtime pull credential is separate from CI publishing, which uses
-`GITHUB_TOKEN`. Create the Secret in
-`tenantguard-app` with a GitHub token authorized for `read:packages` and access
-to these packages. Do not commit the token or Secret manifest. If all packages
-are confirmed public, remove the `imagePullSecrets` entries from the three
-Deployments instead.
+in the shared base/production configuration refer to the same
+`ghcr-auth-service-pull` Secret because one read-only package token for this
+owner can pull all three private packages. This runtime pull credential is
+separate from CI publishing, which uses `GITHUB_TOKEN`. For private packages,
+create the Secret in `tenantguard-app` with a GitHub token authorized for
+`read:packages` and access to these packages. Do not commit the token or Secret
+manifest.
+
+The Minikube overlay removes those image-pull-secret references. The supplied
+Minikube events show successful Auth, Tenant, and Order image pulls after the
+kubelet warned that the Secret was unavailable, which indicates those exact
+images were retrievable without that Secret in that cluster. If a replacement
+tag fails anonymous pulls, verify the package visibility and create the GHCR
+Secret before deploying that tag.
 
 For PowerShell, first load `GHCR_USERNAME` and `GHCR_READ_PACKAGES_PAT` from an
 approved secret manager into the current session, then run:
@@ -112,82 +118,97 @@ ports and the namespace-scoped discovery RBAC. Grafana reads Prometheus from
 `http://prometheus:9090`. Both monitoring PVCs require a default StorageClass
 or a configured class. Grafana requires a Secret with key `admin-password`.
 
-All required Secrets must be created in `tenantguard-app`; Secrets are not
-committed in this repository:
+The Minikube overlay requires the following Secrets in `tenantguard-app`.
+The included script prompts for values without saving them to files:
 
-| Secret | Required keys |
-|---|---|
-| `ghcr-auth-service-pull` | Docker registry auth for `ghcr.io` |
-| `postgres-admin-credentials` (Minikube only) | `POSTGRES_PASSWORD` |
-| `auth-service-db-credentials` | `DB_USERNAME`, `DB_PASSWORD` |
-| `auth-service-jwt-keys` | `AUTH_JWT_PRIVATE_KEY_BASE64`, `AUTH_JWT_PUBLIC_KEY_BASE64` |
-| `auth-service-mail-credentials` | `MAIL_USERNAME`, `MAIL_PASSWORD` (required with the current `MAIL_SMTP_AUTH=true` setting) |
-| `tenant-service-db-credentials` | `TENANT_DB_USERNAME`, `TENANT_DB_PASSWORD`, `TENANT_MIGRATION_USERNAME`, `TENANT_MIGRATION_PASSWORD` |
-| `tenant-internal-service-credentials` | `TENANT_INTERNAL_SERVICE_TOKEN` |
-| `tenant-service-rabbitmq-credentials` | `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` |
-| `tenant-service-mail-credentials` | `MAIL_USERNAME`, `MAIL_PASSWORD` (required with the current `MAIL_SMTP_AUTH=true` setting) |
-| `order-service-credentials` | `ORDER_DB_USERNAME`, `ORDER_DB_PASSWORD`, `ORDER_MIGRATION_USERNAME`, `ORDER_MIGRATION_PASSWORD`, `ORDER_INTERNAL_SECRET`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` |
-| `observability-grafana-credentials` | `admin-password` |
+| Secret | Keys | Consumed by | Purpose |
+|---|---|---|---|
+| `postgres-admin-credentials` | `POSTGRES_PASSWORD` | PostgreSQL | Password for the PostgreSQL `postgres` administrator role. |
+| `auth-service-db-credentials` | `DB_USERNAME`, `DB_PASSWORD` | Auth Service, PostgreSQL bootstrap | Auth application's PostgreSQL role and password. |
+| `auth-service-jwt-keys` | `AUTH_JWT_PRIVATE_KEY_BASE64`, `AUTH_JWT_PUBLIC_KEY_BASE64` | Auth Service | Existing, matching JWT RSA private/public key pair. |
+| `auth-service-mail-credentials` | `MAIL_USERNAME`, `MAIL_PASSWORD` | Auth Service | SMTP authentication. Env references are optional, but checked-in config enables SMTP authentication. |
+| `tenant-service-db-credentials` | `TENANT_DB_USERNAME`, `TENANT_DB_PASSWORD`, `TENANT_MIGRATION_USERNAME`, `TENANT_MIGRATION_PASSWORD` | Tenant Service, PostgreSQL bootstrap | Runtime and migration PostgreSQL roles/passwords. |
+| `tenant-internal-service-credentials` | `TENANT_INTERNAL_SERVICE_TOKEN` | Tenant Service, Order Service | Shared internal service authentication token. |
+| `tenant-service-rabbitmq-credentials` | `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` | Tenant Service, RabbitMQ | Broker user credentials. Must equal the values in `order-service-credentials`. |
+| `tenant-service-mail-credentials` | `MAIL_USERNAME`, `MAIL_PASSWORD` | Tenant Service | SMTP authentication. Env references are optional, but checked-in config enables SMTP authentication. |
+| `order-service-credentials` | `ORDER_DB_USERNAME`, `ORDER_DB_PASSWORD`, `ORDER_MIGRATION_USERNAME`, `ORDER_MIGRATION_PASSWORD`, `ORDER_INTERNAL_SECRET`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` | Order Service, PostgreSQL bootstrap | Order runtime/migration DB roles, internal API secret, and shared RabbitMQ credentials. |
+| `observability-grafana-credentials` | `admin-password` | Grafana | Grafana administrator password. |
+| `ghcr-auth-service-pull` | Docker registry auth data | Auth, Tenant, Order in production | GHCR pull authentication only if packages are private. The Minikube overlay removes these references. |
+| `tenantguard-tls` | `tls.crt`, `tls.key` | Tenant Service Ingress | Optional TLS certificate and private key when enabling the Ingress. Create separately from your certificate files. |
 
-The Tenant and Order Services must receive the same
-`TENANT_INTERNAL_SERVICE_TOKEN`: Order forwards it as `X-Service-Token` when it
-asks Tenant Service for an access decision.
-The RabbitMQ username and password in `tenant-service-rabbitmq-credentials`
-must match the corresponding values in `order-service-credentials`.
-For Minikube's PostgreSQL bootstrap, set `TENANT_DB_USERNAME` to
-`tenant_service`, `TENANT_MIGRATION_USERNAME` to `tenant_service_migrator`,
-`ORDER_DB_USERNAME` to `order_service`, and `ORDER_MIGRATION_USERNAME` to
-`order_service_migrator`.
-PostgreSQL's initialization script runs only when its data volume is empty;
-changing a Secret later does not rotate existing database passwords.
+PostgreSQL initialization runs only for an empty data directory. On an
+initialized PVC, the `POSTGRES_PASSWORD` Secret does not change the existing
+`postgres` role password, nor do changes to application Secrets rotate the
+existing application role passwords. The script asks you to confirm existing
+data and to supply passwords that already match those roles. On a new PVC, the
+bootstrap scripts create/update the Auth, Tenant, and Order roles from the
+provided values. Do not delete a PVC to resolve a credential mismatch.
 
-Use the following helper after securely loading the named variables from your
-secret manager. It refuses to create a Secret with missing/empty values and
-applies updates without deleting existing objects. Secret values are passed to
-the local `kubectl` process; follow your organization's process for shell
-process visibility and workstation handling.
+RabbitMQ's default user/password are used only during initial broker setup.
+For an initialized RabbitMQ PVC, enter the existing broker credentials; merely
+changing the Secret will not rotate the persisted broker user.
+
+The script uses the existing JWT key pair; it does not generate replacement
+keys. Enter Base64-encoded DER: PKCS#8 for the private key and X.509
+SubjectPublicKeyInfo for the public key. It checks that both are valid
+2048-bit-or-larger RSA keys with the same modulus. The
+`TENANT_INTERNAL_SERVICE_TOKEN` must be entered once because both Tenant and
+Order reference the same Secret.
+
+Create and validate the Minikube Secrets using Windows PowerShell 5.1 or
+PowerShell 7. The script checks that Minikube is running and selected, creates
+the namespace if necessary, reads sensitive values with `Read-Host
+-AsSecureString`, and streams Secret manifests to `kubectl apply -f -`. It
+does not write credential files or print decoded values. SMTP credentials are
+prompted by default; use `-SkipSmtpCredentials` only if you accept that email
+authentication will not work until valid SMTP credentials are configured.
+Existing Secrets are not overwritten unless you explicitly use
+`-ReplaceExisting` and type the confirmation word. Existing PVCs trigger
+credential consistency warnings and confirmation prompts.
 
 ```powershell
-function Set-TenantGuardSecretFromEnvironment {
-  param([string]$Name, [string[]]$Keys)
-  $kubectlArgs = @("create", "secret", "generic", $Name, "-n", "tenantguard-app")
-  foreach ($key in $Keys) {
-    $value = [Environment]::GetEnvironmentVariable($key)
-    if ([string]::IsNullOrWhiteSpace($value)) {
-      throw "Load the required secret value for $key first."
-    }
-    $kubectlArgs += "--from-literal=$key=$value"
-  }
-  $kubectlArgs += @("--dry-run=client", "-o", "yaml")
-  & kubectl @kubectlArgs | kubectl apply -f -
-  if ($LASTEXITCODE -ne 0) { throw "Failed to apply Secret $Name." }
-}
+.\k8s\scripts\create-minikube-secrets.ps1
 
-kubectl apply -f .\k8s\base\tenant-service\namespace.yaml
-if ($LASTEXITCODE -ne 0) { throw "Namespace setup failed." }
+# Later, verify existing Secrets without changing them:
+.\k8s\scripts\create-minikube-secrets.ps1 -ValidateOnly
 
-Set-TenantGuardSecretFromEnvironment "auth-service-db-credentials" @("DB_USERNAME", "DB_PASSWORD")
-if ([string]::IsNullOrWhiteSpace($env:POSTGRES_ADMIN_PASSWORD)) {
-  throw "Load POSTGRES_ADMIN_PASSWORD securely first."
-}
-kubectl create secret generic postgres-admin-credentials -n tenantguard-app `
-  --from-literal="POSTGRES_PASSWORD=$($env:POSTGRES_ADMIN_PASSWORD)" `
-  --dry-run=client -o yaml | kubectl apply -f -
-if ($LASTEXITCODE -ne 0) { throw "PostgreSQL Secret creation failed." }
-Set-TenantGuardSecretFromEnvironment "auth-service-jwt-keys" @("AUTH_JWT_PRIVATE_KEY_BASE64", "AUTH_JWT_PUBLIC_KEY_BASE64")
-Set-TenantGuardSecretFromEnvironment "auth-service-mail-credentials" @("MAIL_USERNAME", "MAIL_PASSWORD")
-Set-TenantGuardSecretFromEnvironment "tenant-service-db-credentials" @("TENANT_DB_USERNAME", "TENANT_DB_PASSWORD", "TENANT_MIGRATION_USERNAME", "TENANT_MIGRATION_PASSWORD")
-Set-TenantGuardSecretFromEnvironment "tenant-internal-service-credentials" @("TENANT_INTERNAL_SERVICE_TOKEN")
-Set-TenantGuardSecretFromEnvironment "tenant-service-rabbitmq-credentials" @("RABBITMQ_USERNAME", "RABBITMQ_PASSWORD")
-Set-TenantGuardSecretFromEnvironment "tenant-service-mail-credentials" @("MAIL_USERNAME", "MAIL_PASSWORD")
-Set-TenantGuardSecretFromEnvironment "order-service-credentials" @("ORDER_DB_USERNAME", "ORDER_DB_PASSWORD", "ORDER_MIGRATION_USERNAME", "ORDER_MIGRATION_PASSWORD", "ORDER_INTERNAL_SECRET", "RABBITMQ_USERNAME", "RABBITMQ_PASSWORD")
-if ([string]::IsNullOrWhiteSpace($env:GRAFANA_ADMIN_PASSWORD)) {
-  throw "Load GRAFANA_ADMIN_PASSWORD securely first."
-}
-kubectl create secret generic observability-grafana-credentials -n tenantguard-app `
-  --from-literal="admin-password=$($env:GRAFANA_ADMIN_PASSWORD)" `
-  --dry-run=client -o yaml | kubectl apply -f -
-if ($LASTEXITCODE -ne 0) { throw "Grafana Secret creation failed." }
+# Only after reviewing data/credential consistency, explicitly replace:
+.\k8s\scripts\create-minikube-secrets.ps1 -ReplaceExisting
+```
+
+### Reconcile existing PostgreSQL roles
+
+The PostgreSQL Docker entrypoint runs its bootstrap scripts only when the data
+directory is empty. An existing PVC can therefore contain database tables but
+not the Auth, Tenant, or Order application/migration roles. In that state,
+Kubernetes Secrets exist but application authentication still fails.
+
+Use the read-only check first. It verifies the current Secret keys and reports
+missing application/migration roles without changing the database:
+
+```powershell
+.\k8s\scripts\reconcile-minikube-postgres.ps1
+```
+
+If the check reports missing roles, review the existing database state. The
+reconciliation script runs the repository's targeted application/migration role
+SQL against the current PVC, using the passwords already loaded into the
+PostgreSQL pod from Kubernetes Secrets. It creates only missing roles and does
+not alter passwords for roles that already exist. It does not delete the PVC or
+namespace. It requires an explicit confirmation and then validates password
+authentication for the Auth, Tenant, and Order runtime/migration roles:
+
+```powershell
+.\k8s\scripts\reconcile-minikube-postgres.ps1 -ConfirmReconciliation
+```
+
+Type `RECONCILE` when prompted. If Kubernetes Secrets were changed, restart
+the PostgreSQL StatefulSet before reconciliation so the pod receives the
+current Secret values:
+
+```powershell
+kubectl rollout restart statefulset/postgres -n tenantguard-app
+kubectl rollout status statefulset/postgres -n tenantguard-app --timeout=180s
 ```
 
 Create `tenantguard-tls` in `tenantguard-app` from your local certificate and
@@ -216,12 +237,43 @@ kubectl -n tenantguard-app create secret tls tenantguard-tls `
    available. Minikube's `standard` StorageClass dynamically provisions local
    node-backed PVCs.
 
-2. Load the GHCR pull Secret and application/Grafana Secrets using the commands
-   above. Verify names and keys without printing Secret values:
+2. Create and validate application/Grafana Secrets using the script above. A
+   GHCR pull Secret is not needed for the current Minikube overlay based on the
+   successful unauthenticated pulls shown in the supplied events. The script
+   validates all required Secret keys and checks any live workload Secret
+   references without printing values:
 
    ```powershell
+   .\k8s\scripts\create-minikube-secrets.ps1
+   .\k8s\scripts\create-minikube-secrets.ps1 -ValidateOnly
    kubectl get secrets -n tenantguard-app
    ```
+
+   The supplied `CreateContainerConfigError` events explicitly report missing
+   `auth-service-db-credentials`, `tenant-service-db-credentials`, and
+   `order-service-credentials`. Those are required `secretKeyRef`s, not image
+   pull failures. If Grafana also reports `CreateContainerConfigError`, check
+   for `observability-grafana-credentials` with the `admin-password` key. The
+   PostgreSQL StatefulSet also consumes the database Secrets plus
+   `postgres-admin-credentials`; RabbitMQ consumes
+   `tenant-service-rabbitmq-credentials`. Create all of them with real values
+   matching the database roles and broker before expecting workloads to start.
+   Do not create empty placeholder Secrets: a present but incorrect password
+   only moves the failure to application/database authentication. PostgreSQL's
+   init scripts run only when its data directory is empty, so never remove its
+   PVC to rotate or repair credentials.
+
+   To inspect which keys exist without printing secret contents:
+
+   ```powershell
+   kubectl describe secret auth-service-db-credentials -n tenantguard-app
+   kubectl describe secret tenant-service-db-credentials -n tenantguard-app
+   kubectl describe secret order-service-credentials -n tenantguard-app
+   kubectl describe secret postgres-admin-credentials -n tenantguard-app
+   kubectl describe secret tenant-service-rabbitmq-credentials -n tenantguard-app
+   ```
+
+   The script prompts for values and intentionally refuses to fabricate them.
 
 3. Render the Minikube overlay, then apply it:
 
@@ -233,7 +285,17 @@ kubectl -n tenantguard-app create secret tls tenantguard-tls `
    if ($LASTEXITCODE -ne 0) { throw "Kubernetes apply failed." }
    ```
 
-4. Wait for rollout and inspect pods, StatefulSets, PVCs, and recent events:
+4. Restart the workloads after creating previously missing Secrets, then wait
+   for rollout. This restarts pods but does not delete PVCs or database data:
+
+   ```powershell
+   kubectl rollout restart deployment/auth-service deployment/tenant-service deployment/order-service deployment/grafana -n tenantguard-app
+   if ($LASTEXITCODE -ne 0) { throw "Deployment restart failed." }
+   kubectl rollout restart statefulset/postgres statefulset/rabbitmq -n tenantguard-app
+   if ($LASTEXITCODE -ne 0) { throw "StatefulSet restart failed." }
+   ```
+
+5. Wait for rollout and inspect pods, StatefulSets, PVCs, and recent events:
 
    ```powershell
    kubectl rollout status statefulset/postgres -n tenantguard-app --timeout=180s
@@ -248,7 +310,7 @@ kubectl -n tenantguard-app create secret tls tenantguard-tls `
      Select-Object -Last 30
    ```
 
-5. If any pod is not Ready, inspect the specific pod and its events before
+6. If any pod is not Ready, inspect the specific pod and its events before
    retrying:
 
    ```powershell
@@ -256,7 +318,7 @@ kubectl -n tenantguard-app create secret tls tenantguard-tls `
    kubectl logs -n tenantguard-app deployment/<deployment-name> --all-containers
    ```
 
-6. Check service health with port-forwarding. Run each `kubectl port-forward`
+7. Check service health with port-forwarding. Run each `kubectl port-forward`
    in one PowerShell window, leave it running, and execute the health request
    from a second window:
 

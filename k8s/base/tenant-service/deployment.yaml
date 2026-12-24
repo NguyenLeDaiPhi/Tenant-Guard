@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: tenant-service
-          image: ghcr.io/nguyenledaiphi/tenant-guard/tenant-service:sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+          image: ghcr.io/nguyenledaiphi/tenant-guard/tenant-service:sha-50c073c2d843a3457cb45c9c3999dc9047d6ad1d
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

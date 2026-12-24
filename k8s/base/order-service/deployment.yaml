@@ -29,7 +29,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: order-service
-          image: ghcr.io/nguyenledaiphi/tenant-guard/order-service:sha-7fabc3c00c0fa8b31ee456bf2694af23495919bf
+          image: ghcr.io/nguyenledaiphi/tenant-guard/order-service:sha-8716a23428d90b6e59b90b5a377d78b16c1b0bb6
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
